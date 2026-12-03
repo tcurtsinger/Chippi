@@ -82,17 +82,27 @@ public sealed class NotchResizeTests
             panel.Clock = () => now;
             try
             {
+                // From Controls (the rail's height) to the taller page: step the clock a frame's worth at a time until a
+                // rendered frame has the shape strictly between where it started and where it's heading.
+                double start = Height(panel), target = 30 + 2 + 230 + 10;
+                Assert.True(target > start + 20, $"{start}");
                 panel.ShowPage("system-monitor");
-                IslandWindowTests.Pump(TimeSpan.Zero);
-                now += (long)(System.Diagnostics.Stopwatch.Frequency * 0.8 * 0.18); // 80% of the 180 ms page change
-                IslandWindowTests.Pump(TimeSpan.Zero);
+                IslandWindowTests.PumpUntil(() =>
+                {
+                    double h = Height(panel);
+                    if (h > start + 1 && h < target - 1)
+                        return true;
+                    now += System.Diagnostics.Stopwatch.Frequency / 200; // 5 ms of a 180 ms page change
+                    return false;
+                });
                 Assert.True(panel.IsMorphing);
                 double before = Height(panel);
 
                 // The page grows mid-change: with the clock held, the shape stays where it's drawn.
                 body.Height = 290;
-                IslandWindowTests.Pump(TimeSpan.Zero);
+                IslandWindowTests.Pump(TimeSpan.FromMilliseconds(100)); // frames render; the clock doesn't move
                 Assert.Equal(before, Height(panel), 1);
+                Assert.True(panel.IsMorphing);
             }
             finally { panel.Clock = wall; }
 
