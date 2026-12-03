@@ -428,14 +428,14 @@ internal sealed class FinderView : Grid, IFinderHost
             Item("Quick Look", ToggleQuickLook, "Space");
             menu.Items.Add(new Separator());
             Item("Rename", Model.BeginRename, "F2", one);
-            Item("Copy", () => _ = Model.CopyAsync(cut: false), "Ctrl+C", Model.Services.Clipboard is not null);
-            Item("Cut", () => _ = Model.CopyAsync(cut: true), "Ctrl+X", Model.Services.Clipboard is not null);
+            Item("Copy", () => _ = Model.CopyAsync(cut: false), "Ctrl+C", Model.Services.Cut is not null);
+            Item("Cut", () => _ = Model.CopyAsync(cut: true), "Ctrl+X", Model.Services.Cut is not null);
             Item("Compress", () => _ = Model.CompressAsync());
             menu.Items.Add(new Separator());
             Item("Show in Explorer", () => Model.Services.ShowInExplorer(first.Path));
             Item("Copy as path", () => _ = Model.CopyPathAsync(), "Ctrl+Shift+C", Model.Services.Clipboard is not null);
             menu.Items.Add(new Separator());
-            Item("Move to Recycle Bin", () => _ = Model.RecycleAsync(), "Del");
+            Item("Move to Recycle Bin", () => _ = Model.RecycleAsync(), "Del", FinderModel.RecycleOffered);
         }
         else
         {

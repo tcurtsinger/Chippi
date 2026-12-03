@@ -34,6 +34,7 @@ public sealed class FinderModule : IFeatureModule
     private readonly List<FinderWindow> _windows = [];
     private ModuleContext? _context;
     private ShellThumbnails? _thumbnails;
+    private CutBoard? _cut;
     private readonly ShellKinds _kinds = new();
     private readonly ShellFileOps _ops = new();
     private FinderSettings _settings = new();
@@ -49,6 +50,7 @@ public sealed class FinderModule : IFeatureModule
         _context = context;
         _settings = context.Settings.Get<FinderSettings>().Validated();
         _thumbnails = new ShellThumbnails();
+        _cut = context.Clipboard is { } clipboard ? new CutBoard(clipboard) : null;
         context.Ui.AddCommands(() =>
         [
             new ChippiCommand(OpenCommand, "Finder", nameof(LucideIcons.Folder), () => { Open(newWindow: false); return Task.CompletedTask; })
@@ -101,6 +103,7 @@ public sealed class FinderModule : IFeatureModule
     private FinderServices Services(ModuleContext context, IThumbnails thumbnails) => new(new WindowsPlaces(), thumbnails, _kinds, _ops)
     {
         Clipboard = context.Clipboard,
+        Cut = _cut,
         Watch = true,
         Launch = target => Run(context, pc => pc.Open(target), "Open failed"),
         ShowInExplorer = path => Run(context, pc => pc.LaunchExecutable(new ExecutableLaunch(

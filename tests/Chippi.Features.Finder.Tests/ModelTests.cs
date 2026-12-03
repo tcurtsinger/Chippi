@@ -77,17 +77,15 @@ public sealed class ModelTests
     }
 
     [Fact]
-    public async Task Recycle_goes_through_the_shell_and_a_failure_says_so()
+    public async Task A_failed_change_says_so_in_the_status_line()
     {
-        var ops = new Fixture.FakeOps();
+        var ops = new Fixture.FakeOps { Answer = FileOpResult.Failed };
         var model = Fixture.Model(services: Fixture.Services(ops: ops));
         await model.OpenAsync(Fixture.Downloads);
         model.Click(30, false, false);
-        model.Click(31, true, false);
-        ops.Answer = FileOpResult.Failed;
-        await model.RecycleAsync();
-        Assert.Equal($"recycle {model.Items[30].Path}|{model.Items[31].Path}", ops.Calls.Single());
-        Assert.Equal("Recycle failed", model.Status);
+        await model.CompressAsync();
+        Assert.Equal($"compress {model.Items[30].Path}", ops.Calls.Single());
+        Assert.Equal("Compress failed", model.Status);
     }
 
     [Fact]
@@ -104,23 +102,74 @@ public sealed class ModelTests
         Assert.Null(model.Renaming);
     }
 
-    [Fact]
-    public async Task Cut_and_paste_moves_and_copy_and_paste_copies()
+    private static async Task<(FinderModel One, FinderModel Two, Fixture.FakeOps Ops, Fixture.FakeClipboard Clipboard, string Path)> Cut()
     {
         var ops = new Fixture.FakeOps();
         var clipboard = new Fixture.FakeClipboard();
-        var model = Fixture.Model(services: Fixture.Services(ops: ops, clipboard: clipboard));
+        var services = Fixture.Services(ops: ops, clipboard: clipboard); // one Finder, two windows
+        var one = Fixture.Model(services: services);
+        var two = Fixture.Model(services: services);
+        await one.OpenAsync(Fixture.Downloads);
+        await two.OpenAsync(Fixture.Documents);
+        one.Click(30, false, false);
+        await one.CopyAsync(cut: true);
+        return (one, two, ops, clipboard, one.Items[30].Path);
+    }
+
+    [Fact]
+    public async Task A_cut_pastes_as_a_move_in_any_finder_window_once()
+    {
+        var (one, two, ops, clipboard, path) = await Cut();
+        Assert.True(one.IsCut(one.Items[30]));
+        await two.PasteAsync();
+        Assert.Equal($"move {path} > {Fixture.Documents}", ops.Calls[^1]);
+        Assert.False(one.IsCut(one.Items[30]));
+        Assert.Equal(0, clipboard.Listening);
+        await two.PasteAsync();
+        Assert.StartsWith("copy ", ops.Calls[^1]); // the cut moved once
+    }
+
+    [Fact]
+    public async Task A_copy_made_elsewhere_after_a_cut_pastes_as_a_copy()
+    {
+        var (one, _, ops, clipboard, path) = await Cut();
+        clipboard.CopyElsewhere(ClipContent.FromFiles([path])); // Explorer copies the same file
+        Assert.False(one.IsCut(one.Items[30]));
+        await one.OpenAsync(Fixture.Documents);
+        await one.PasteAsync();
+        Assert.Equal($"copy {path} > {Fixture.Documents}", ops.Calls[^1]);
+    }
+
+    [Fact]
+    public async Task A_copy_in_finder_after_a_cut_pastes_as_a_copy()
+    {
+        var (one, two, ops, _, path) = await Cut();
+        await one.CopyAsync(cut: false);
+        await two.PasteAsync();
+        Assert.Equal($"copy {path} > {Fixture.Documents}", ops.Calls[^1]);
+    }
+
+    [Fact]
+    public async Task A_cancelled_move_keeps_the_cut()
+    {
+        var (_, two, ops, _, path) = await Cut();
+        ops.Answer = new FileOpResult(FileOpOutcome.Cancelled);
+        await two.PasteAsync();
+        ops.Answer = FileOpResult.Done;
+        await two.PasteAsync();
+        Assert.Equal([$"move {path} > {Fixture.Documents}", $"move {path} > {Fixture.Documents}"], ops.Calls);
+    }
+
+    [Fact]
+    public async Task Recycle_is_off_until_the_sandbox_shows_it_never_deletes()
+    {
+        var ops = new Fixture.FakeOps();
+        var model = Fixture.Model(services: Fixture.Services(ops: ops));
         await model.OpenAsync(Fixture.Downloads);
         model.Click(30, false, false);
-        string path = model.Items[30].Path;
-        await model.CopyAsync(cut: true);
-        Assert.True(model.IsCut(model.Items[30]));
-        await model.OpenAsync(Fixture.Documents);
-        await model.PasteAsync();
-        Assert.Equal($"move {path} > {Fixture.Documents}", ops.Calls[^1]);
-        clipboard.Content = ClipContent.FromFiles([path]);
-        await model.PasteAsync();
-        Assert.Equal($"copy {path} > {Fixture.Documents}", ops.Calls[^1]); // a cut pastes once
+        await model.RecycleAsync();
+        Assert.False(FinderModel.RecycleOffered);
+        Assert.Empty(ops.Calls);
     }
 
     [Fact]

@@ -21,6 +21,9 @@ public sealed record FinderServices(IPlaces Places, IThumbnails Thumbnails, IKin
     /// <summary>The shell's clipboard: Copy, Cut and Paste of files, Copy as path. None in tests.</summary>
     public IClipboardHub? Clipboard { get; init; }
 
+    /// <summary>Cut, shared by every Finder window over <see cref="Clipboard"/>.</summary>
+    public CutBoard? Cut { get; init; }
+
     /// <summary>Opens a file (or a place Finder doesn't list) with Windows.</summary>
     public Action<string> Launch { get; init; } = _ => { };
 
@@ -55,7 +58,6 @@ public sealed class FinderModel : IDisposable
     private FileSystemWatcher? _watcher;
     private Timer? _reload;
     private List<FinderItem> _items = [];
-    private HashSet<string> _cut = new(StringComparer.OrdinalIgnoreCase);
 
     /// <param name="load">The settings as they are now: every window shares one section, so each change starts from it.</param>
     public FinderModel(FinderServices services, Func<FinderSettings> load, Action<FinderSettings> save)
@@ -63,6 +65,8 @@ public sealed class FinderModel : IDisposable
         _services = services;
         _save = save;
         _load = load;
+        if (services.Cut is { } cut)
+            cut.Changed += OnCut;
         Sidebar = Engine.Sidebar.Build(services.Places, Settings.Favorites);
     }
 
@@ -129,7 +133,13 @@ public sealed class FinderModel : IDisposable
 
     public bool IsSelected(FinderItem item) => _selected.Contains(item);
 
-    public bool IsCut(FinderItem item) => _cut.Contains(item.Path);
+    public bool IsCut(FinderItem item) => _services.Cut?.Holds(item.Path) == true;
+
+    /// <summary>
+    /// Whether Move to Recycle Bin is offered. Off until a Sandbox check shows a recycle on a volume with a Recycle Bin and
+    /// "Recycle failed", with the file kept, on one without (Quinn, #389).
+    /// </summary>
+    public static bool RecycleOffered => false;
 
     // ----- Going places -----
 
@@ -443,7 +453,7 @@ public sealed class FinderModel : IDisposable
     /// <summary>Moves the selection to the Recycle Bin; never deletes outright.</summary>
     public async Task RecycleAsync()
     {
-        if (_selected.Count == 0)
+        if (!RecycleOffered || _selected.Count == 0)
             return;
         var result = await _services.Ops.RecycleAsync([.. _selected.Select(s => s.Path)], Owner());
         await AfterAsync(result, "Recycle failed", null);
@@ -460,17 +470,20 @@ public sealed class FinderModel : IDisposable
     /// <summary>
     /// Items dropped or pasted into <paramref name="folder"/>: moved when <paramref name="move"/>, else copied.
     /// </summary>
-    public async Task TransferAsync(IReadOnlyList<string> items, string folder, bool move)
+    public async Task TransferAsync(IReadOnlyList<string> items, string folder, bool move) => await TransferCoreAsync(items, folder, move);
+
+    private async Task<FileOpResult?> TransferCoreAsync(IReadOnlyList<string> items, string folder, bool move)
     {
         // Never onto itself, and a move to where it already is moves nothing.
         items = [.. items.Where(i => !Engine.Sidebar.Same(i, folder)
             && !(move && Engine.Sidebar.Same(Path.GetDirectoryName(i.TrimEnd('\\')) ?? "", folder)))];
         if (items.Count == 0)
-            return;
+            return null;
         var result = move
             ? await _services.Ops.MoveAsync(items, folder, Owner())
             : await _services.Ops.CopyAsync(items, folder, Owner());
         await AfterAsync(result, move ? "Move failed" : "Copy failed", null);
+        return result;
     }
 
     /// <summary>Whether a drop moves (the same drive) or copies (another drive), as Explorer decides.</summary>
@@ -479,11 +492,10 @@ public sealed class FinderModel : IDisposable
 
     public async Task CopyAsync(bool cut)
     {
-        if (_selected.Count == 0 || _services.Clipboard is not { } clipboard)
+        if (_selected.Count == 0 || _services.Cut is not { } board)
             return;
         var paths = _selected.Select(s => s.Path).ToList();
-        var status = await clipboard.WriteAsync(ClipContent.FromFiles(paths));
-        _cut = cut && status == ClipStatus.Ok ? paths.ToHashSet(StringComparer.OrdinalIgnoreCase) : new(StringComparer.OrdinalIgnoreCase);
+        var status = cut ? await board.CutAsync(paths) : await board.CopyAsync(paths);
         if (status != ClipStatus.Ok)
             Say(cut ? "Cut failed" : "Copy failed");
         SelectionChanged?.Invoke();
@@ -498,7 +510,10 @@ public sealed class FinderModel : IDisposable
             Say("Copy failed");
     }
 
-    /// <summary>Pastes files from the clipboard here: moved when they were cut in Finder, else copied.</summary>
+    /// <summary>
+    /// Pastes files from the clipboard here: moved when they're exactly what the latest Cut in any Finder window wrote and
+    /// nothing was copied since, else copied. A move that didn't finish keeps the cut.
+    /// </summary>
     public async Task PasteAsync()
     {
         if (Location is not { } here || _services.Clipboard is not { } clipboard)
@@ -506,10 +521,10 @@ public sealed class FinderModel : IDisposable
         var read = await clipboard.ReadAsync();
         if (read.Content?.Files is not { Count: > 0 } files)
             return;
-        bool move = files.All(_cut.Contains);
-        await TransferAsync(files, here, move);
-        if (move)
-            _cut.Clear();
+        bool move = _services.Cut?.Moves(files) == true;
+        var result = await TransferCoreAsync(files, here, move);
+        if (move && result?.Outcome == FileOpOutcome.Done)
+            _services.Cut?.Pasted();
     }
 
     private async Task AfterAsync(FileOpResult result, string failed, string? select)
@@ -568,8 +583,19 @@ public sealed class FinderModel : IDisposable
         }, null, 250, Timeout.Infinite);
     }
 
+    // The cut can end on the clipboard's thread (a copy in another app): the items undim on this one.
+    private void OnCut()
+    {
+        if (_ui is null)
+            SelectionChanged?.Invoke();
+        else
+            _ui.Post(_ => SelectionChanged?.Invoke(), null);
+    }
+
     public void Dispose()
     {
+        if (_services.Cut is { } cut)
+            cut.Changed -= OnCut;
         _reading?.Cancel();
         _watcher?.Dispose();
         _reload?.Dispose();

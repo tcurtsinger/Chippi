@@ -54,6 +54,7 @@ internal static class Fixture
             FreeSpace = _ => 412L << 30,
             Now = () => Now,
             Clipboard = clipboard,
+            Cut = clipboard is null ? null : new CutBoard(clipboard),
         };
     }
 
@@ -169,18 +170,39 @@ internal static class Fixture
         public Task<FileOpResult> CompressAsync(IReadOnlyList<string> items, nint owner) => Record($"compress {string.Join("|", items)}");
     }
 
-    /// <summary>A clipboard that's only a variable: the owner's real one is never read or written.</summary>
+    /// <summary>
+    /// A clipboard that's only a variable: the owner's real one is never read or written. Like the hub, it tells its
+    /// listeners about copies made elsewhere (<see cref="CopyElsewhere"/>), never about its own writes.
+    /// </summary>
     public sealed class FakeClipboard : IClipboardHub
     {
+        private readonly List<Action<ClipCopy>> _listeners = [];
+        private uint _sequence;
+
         public ClipContent? Content { get; set; }
 
-        public IDisposable Listen(Action<ClipCopy> copied, Func<string, bool>? skip = null) => new Nothing();
+        public int Listening => _listeners.Count;
+
+        public IDisposable Listen(Action<ClipCopy> copied, Func<string, bool>? skip = null)
+        {
+            _listeners.Add(copied);
+            return new Lease(() => _listeners.Remove(copied));
+        }
+
+        /// <summary>Another app (Explorer) copies.</summary>
+        public void CopyElsewhere(ClipContent content)
+        {
+            Content = content;
+            foreach (var listener in _listeners.ToList())
+                listener(new ClipCopy(++_sequence, DateTimeOffset.Now, content, ClipPrivacy.None));
+        }
 
         public Task<ClipRead> ReadAsync(CancellationToken cancel = default) => Task.FromResult(new ClipRead(ClipStatus.Ok, Content));
 
         public Task<ClipStatus> WriteAsync(ClipContent content, CancellationToken cancel = default)
         {
             Content = content;
+            _sequence++;
             return Task.FromResult(ClipStatus.Ok);
         }
 
@@ -192,7 +214,7 @@ internal static class Fixture
 
         public void Beep() { }
 
-        private sealed class Nothing : IDisposable { public void Dispose() { } }
+        private sealed class Lease(Action end) : IDisposable { public void Dispose() => end(); }
     }
 
     /// <summary>One settings section shared by the windows, as the module's is.</summary>
