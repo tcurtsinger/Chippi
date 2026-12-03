@@ -323,7 +323,7 @@ internal sealed class MenuBarController : IDisposable
                 Run = () =>
                 {
                     if (!AppMenus.Invoke(window, entry.Id))
-                        Log.Warn($"Mac-style desktop: the app didn't take {entry.Text}");
+                        Log.Warn($"macOS shell: the app didn't take {entry.Text}");
                 },
             }).ToArray();
 
@@ -393,7 +393,7 @@ internal sealed class MenuBarController : IDisposable
         async Task Run()
         {
             try { await runner.RunAsync(zone, window); }
-            catch (ActionFailure ex) { Log.Warn("Mac-style desktop: Snap to layout failed", ex); }
+            catch (ActionFailure ex) { Log.Warn("macOS shell: Snap to layout failed", ex); }
         }
     }
 
@@ -402,7 +402,7 @@ internal sealed class MenuBarController : IDisposable
         if (Shell.Pc is not { } pc || pc.CaptureWindow(window) is not { } captured)
             return;
         try { pc.MoveToDisplay(captured, monitor); }
-        catch (ActionFailure ex) { Log.Warn("Mac-style desktop: Move to failed", ex); }
+        catch (ActionFailure ex) { Log.Warn("macOS shell: Move to failed", ex); }
     }
 
     /// <summary>Every window of the app, restored if minimized and raised above the others, keeping their order.</summary>
@@ -431,7 +431,7 @@ internal sealed class MenuBarController : IDisposable
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
         {
-            Log.Warn("Mac-style desktop: End task failed", ex);
+            Log.Warn("macOS shell: End task failed", ex);
             Ask(anchor, "End task failed", null);
         }
     }
@@ -439,7 +439,7 @@ internal sealed class MenuBarController : IDisposable
     private void Open(string target)
     {
         try { Shell.Pc?.Open(target); }
-        catch (ActionFailure ex) { Log.Warn($"Mac-style desktop: opening {target} failed", ex); }
+        catch (ActionFailure ex) { Log.Warn($"macOS shell: opening {target} failed", ex); }
     }
 
     private void ShowInExplorer(string path)
@@ -447,14 +447,14 @@ internal sealed class MenuBarController : IDisposable
         if (Shell.Pc is not { } pc)
             return;
         try { pc.LaunchExecutable(new ExecutableLaunch(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"/select,\"{path}\"")); }
-        catch (ActionFailure ex) { Log.Warn("Mac-style desktop: Show in Explorer failed", ex); }
+        catch (ActionFailure ex) { Log.Warn("macOS shell: Show in Explorer failed", ex); }
     }
 
     /// <summary>The program's Properties, on its Details tab: its name, version and maker.</summary>
     private static void Properties(string path)
     {
         if (!SHObjectProperties(0, 0x2 /* SHOP_FILEPATH */, path, "Details"))
-            Log.Warn("Mac-style desktop: About failed");
+            Log.Warn("macOS shell: About failed");
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)][return: MarshalAs(UnmanagedType.Bool)]
@@ -547,7 +547,7 @@ internal sealed class MenuBarController : IDisposable
         var command = Shell.Context.Commands().FirstOrDefault(c => c.Key == key);
         if (command is null)
         {
-            Log.Warn($"Mac-style desktop: nothing runs {key}");
+            Log.Warn($"macOS shell: nothing runs {key}");
             return;
         }
         _ = Do();
@@ -555,7 +555,7 @@ internal sealed class MenuBarController : IDisposable
         async Task Do()
         {
             try { await command.Run(); }
-            catch (Exception ex) { Log.Warn($"Mac-style desktop: {key} failed", ex); }
+            catch (Exception ex) { Log.Warn($"macOS shell: {key} failed", ex); }
         }
     }
 

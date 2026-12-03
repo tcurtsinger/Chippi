@@ -44,13 +44,13 @@ internal static class DockPins
             }
             catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
             {
-                Log.Warn("Mac-style desktop: reading the taskbar's order failed", ex);
+                Log.Warn("macOS shell: reading the taskbar's order failed", ex);
             }
             return DockApps.TaskbarOrder(links, favorites);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Log.Warn("Mac-style desktop: reading the taskbar's pins failed", ex);
+            Log.Warn("macOS shell: reading the taskbar's pins failed", ex);
             return [];
         }
     }

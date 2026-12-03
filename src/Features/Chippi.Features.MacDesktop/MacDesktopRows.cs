@@ -22,7 +22,7 @@ namespace Chippi.Features.MacDesktop;
 public sealed class MacDesktopRows : UserControl
 {
     private readonly MacDesktopModule _module;
-    private readonly ComboBox _style = SettingsLayout.Combo(["Windows", "Mac-style"]);
+    private readonly ComboBox _style = SettingsLayout.Combo(["Windows", "macOS"]);
     private readonly ToggleButton _menuBar = Switch("Menu bar"), _dock = Switch("Dock"), _island = Switch("Island");
     private readonly ComboBox _hide = SettingsLayout.Combo(["Always shown", "Auto-hide", "When a window touches it"]);
     private readonly ComboBox _position = SettingsLayout.Combo(["Bottom", "Left", "Right"]);
@@ -123,7 +123,7 @@ public sealed class MacDesktopRows : UserControl
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
-            Chippi.Core.Diagnostics.Log.Warn("Mac-style desktop: saving settings failed", ex);
+            Chippi.Core.Diagnostics.Log.Warn("macOS shell: saving settings failed", ex);
             _error.Text = "Save failed";
             _error.Visibility = Visibility.Visible;
         }

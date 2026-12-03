@@ -49,7 +49,7 @@ public sealed class MacDesktopModule : IFeatureModule
         _taskbars = taskbars ?? (() => new WindowsTaskbars());
     }
 
-    public FeatureDescriptor Descriptor { get; } = new(Id, "Mac-style desktop", "A menu bar, a dock and an island", FeatureGroup.Windows)
+    public FeatureDescriptor Descriptor { get; } = new(Id, "macOS shell", "A menu bar, a dock and an island", FeatureGroup.Desktop)
     {
         Icon = nameof(LucideIcons.PanelBottom),
         Presets = PresetMembership.PowerUser,
@@ -204,9 +204,9 @@ public sealed class MacDesktopModule : IFeatureModule
         });
         context.Ui.AddCommands(() =>
         [
-            new ChippiCommand("mac-desktop/toggle", Settings.IsMac ? "Windows desktop" : "Mac-style desktop", nameof(LucideIcons.PanelBottom),
+            new ChippiCommand("mac-desktop/toggle", Settings.IsMac ? "Windows desktop" : "macOS shell", nameof(LucideIcons.PanelBottom),
                 () => ApplyAsync(Settings with { Style = Settings.IsMac ? DesktopStyle.Windows : DesktopStyle.MacStyle }))
-            { Words = "mac dock menu bar island taskbar desktop style" },
+            { Words = "mac macos shell dock menu bar island taskbar desktop style" },
         ]);
         Apply();
         return Task.CompletedTask;
@@ -217,7 +217,7 @@ public sealed class MacDesktopModule : IFeatureModule
     {
         settings.Validate();
         if (_context is null)
-            throw new InvalidOperationException("Mac-style desktop uninstalled");
+            throw new InvalidOperationException("macOS shell uninstalled");
         _context.Settings.Save(settings);
         Settings = settings;
         if (_dispatcher is { } dispatcher && !dispatcher.CheckAccess())
@@ -281,7 +281,7 @@ public sealed class MacDesktopModule : IFeatureModule
         }
         if (_menuBar is null && _dock is null)
             MenuFocus.CloseShared(); // the window their menus hold the keyboard with
-        _context.Logger.LogInformation("Mac-style desktop: {Style}, menu bar {MenuBar}, dock {Dock}, island {Island}", Settings.Style,
+        _context.Logger.LogInformation("macOS shell: {Style}, menu bar {MenuBar}, dock {Dock}, island {Island}", Settings.Style,
             _menuBar is not null, _dock is not null, IslandActive);
         Changed?.Invoke();
     }
@@ -307,7 +307,7 @@ public sealed class MacDesktopModule : IFeatureModule
 
     private void OnExplorerRestarted()
     {
-        _context?.Logger.LogInformation("Mac-style desktop: Explorer restarted");
+        _context?.Logger.LogInformation("macOS shell: Explorer restarted");
         if (Settings.HidesTaskbar)
             _takeover?.TakeOver();
         _menuBar?.RefreshDisplays();

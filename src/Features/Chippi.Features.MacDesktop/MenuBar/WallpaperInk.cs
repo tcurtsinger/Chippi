@@ -199,7 +199,7 @@ public static class WallpaperInk
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException or NotSupportedException or FileFormatException or ArgumentException or InvalidOperationException)
         {
-            Log.Warn("Mac-style desktop: reading the wallpaper failed", ex);
+            Log.Warn("macOS shell: reading the wallpaper failed", ex);
             return InkStrip.Flat(1);
         }
     }

@@ -1,4 +1,4 @@
-# Mac-style desktop
+# macOS shell (was Mac-style desktop)
 
 Requested by Travis, 2026-11-25. Answers approved the same day: every recommended default, except that the notch can be dragged along the top bar (its color settled later as pure black in both themes). Mockup: [design/mockup.html](design/mockup.html) (dark and light, clickable). Mockup approved by Travis the same day ("Ok great. Let's do it"); the menu bar is final as no fill and no blur, its ink following the wallpaper.
 
@@ -12,7 +12,7 @@ An optional mode that gives Windows a top menu bar, a bottom dock and turns the 
 
 ## Turning it on
 
-- A feature, **Mac-style desktop**, in Add features (Windows group). Not in Essentials; in Power user and Everything.
+- A feature, **macOS shell** (renamed from Mac-style desktop, 2026-12-03), in Add features; its Settings page is in its own top group, **Desktop**. Not in Essentials; in Power user and Everything.
 - Settings › Mac-style desktop: **Desktop style** Windows / Mac-style, then switches for **Menu bar**, **Dock** and **Island**, all on by default. The island needs the menu bar.
 - Turning it off, quitting, uninstalling the feature, a crash, or `Chippi.exe --restore` puts the taskbar and the work area back.
 

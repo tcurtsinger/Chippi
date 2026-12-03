@@ -149,7 +149,7 @@ public sealed class AppCatalog
         }
         catch (Exception ex) when (ex is COMException or InvalidCastException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or ArgumentException or TypeLoadException)
         {
-            Log.Warn("Mac-style desktop: reading the Start menu's apps failed", ex);
+            Log.Warn("macOS shell: reading the Start menu's apps failed", ex);
             return Empty;
         }
         finally
