@@ -101,6 +101,7 @@ internal sealed class MenuBarWindow : Window
         Canvas.SetTop(_island, BarIsland.Top);
         _island.Pressed += () => _bar.IslandPressed();
         _island.MenuAsked += IslandMenu;
+        _island.Resized += Arrange;
 
         _pet.PetColor = bar.Shell.PetColor;
         _mark = new BarItem(_pet, "Chippi", inset: 6);
@@ -302,7 +303,14 @@ internal sealed class MenuBarWindow : Window
     {
         _status = status;
         Refresh();
+        // A change of the volume shows in the notch for a moment; the first reading, or a lost output, doesn't.
+        var volume = (status.Volume, status.Muted);
+        if (_heard is { Volume: not null } before && volume.Volume is { } now && volume != before && _island.Visibility == Visibility.Visible)
+            _island.ShowHud(volume.Muted || now == 0 ? LucideIcons.VolumeMuted : LucideIcons.Volume, volume.Muted ? 0 : now / 100.0, "Volume");
+        _heard = volume;
     }
+
+    private (int? Volume, bool Muted)? _heard;
 
     // ----- The island and the spot -----
 

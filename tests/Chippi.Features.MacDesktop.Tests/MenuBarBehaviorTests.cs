@@ -495,6 +495,42 @@ public sealed class MenuBarOffscreenTests
         Assert.Equal(TimeSpan.FromMilliseconds(120), BarIsland.HoverDelay);
     });
 
+    [Fact]
+    public void AVolumeChangeWidensTheNotchForAMomentAndItShowsWhatItShowedAfter() => OnBar((_, controller) =>
+    {
+        var bar = Bar(controller, InkStrip.Flat(0.07), "Paint", ["File"], StartItems, Status(laptop: false));
+        bar.SetIsland(Song, default);
+        bar.LayOut(1920);
+        double song = bar.IslandAt!.Value.Width;
+        bar.SetIsland(Rest, default);
+        bar.LayOut(1920);
+        var notch = bar.Notch!;
+
+        notch.ShowHud(LucideIcons.Volume, 0.45, "Volume");
+        bar.LayOut(1920);
+        var hud = bar.IslandAt!.Value;
+        Assert.True(notch.ShowsHud);
+        Assert.True(hud.Width >= 240, $"the HUD is {hud.Width} wide");
+        Assert.Equal(960, hud.Left + hud.Width / 2, 0.5);
+        Assert.Equal("45%", Descendants(notch).OfType<TextBlock>().Single().Text);
+        Assert.Equal(TimeSpan.FromSeconds(1.5), BarIsland.HudTime);
+        // A song starting under the HUD shows once it goes.
+        bar.SetIsland(Song, default);
+        Assert.True(notch.ShowsHud);
+        if (Environment.GetEnvironmentVariable("CHIPPI_ISLAND_SHOTS") is { Length: > 0 } folder)
+        {
+            var root = bar.LayOut(1920);
+            var bitmap = new RenderTargetBitmap(1920, 52, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(root);
+            Save(new CroppedBitmap(bitmap, new Int32Rect(960 - 200, 0, 400, 52)), Path.Combine(folder, "notch-hud.png"));
+        }
+
+        notch.EndHud();
+        bar.LayOut(1920);
+        Assert.False(notch.ShowsHud);
+        Assert.Equal(song, bar.IslandAt!.Value.Width, 0.5);
+    });
+
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
     {
         yield return root;

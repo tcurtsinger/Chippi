@@ -66,6 +66,64 @@ internal sealed class BarIsland : Border
     private string _badges = "";
 
     public event Action? Pressed;
+
+    /// <summary>Its width changed on its own (a HUD came or went): the bar lays itself out again.</summary>
+    public event Action? Resized;
+
+    /// <summary>How long a volume or brightness reading widens the notch.</summary>
+    internal static readonly TimeSpan HudTime = TimeSpan.FromSeconds(1.5);
+    private const double HudLeast = 240, HudTrack = 96;
+    private readonly System.Windows.Threading.DispatcherTimer _hudTimer = new() { Interval = HudTime };
+    private IReadOnlyList<IslandBadge> _lastBadges = [];
+    private PetColor _lastColor;
+
+    /// <summary>A HUD shows now, for the tests.</summary>
+    internal bool ShowsHud { get; private set; }
+
+    /// <summary>
+    /// A volume or brightness change: the notch widens to at least 240 for 1.5 s with <paramref name="glyph"/>, a bar at
+    /// <paramref name="level"/> (0–1) and the percentage, then shows what it showed. Reading only: it never sets anything.
+    /// </summary>
+    public void ShowHud(Geometry glyph, double level, string name)
+    {
+        level = Math.Clamp(level, 0, 1);
+        _row.Children.Clear();
+        _inked.Clear();
+        _detail = null;
+        _row.Children.Add(Inked(new LucideIcon { Data = glyph, Size = 14, VerticalAlignment = VerticalAlignment.Center }));
+        var track = new Grid { Width = HudTrack, Height = 4, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+        track.Children.Add(new Border { CornerRadius = new CornerRadius(2), Background = Frozen(new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF))) });
+        track.Children.Add(new Border { CornerRadius = new CornerRadius(2), Background = Text, Width = HudTrack * level, HorizontalAlignment = HorizontalAlignment.Left });
+        _row.Children.Add(track);
+        string percent = $"{Math.Round(level * 100)}%";
+        var text = new TextBlock { Text = percent, FontSize = 12, Width = 34, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+        text.FontFeatures();
+        _row.Children.Add(Inked(text));
+        MinWidth = HudLeast;
+        Paint();
+        AutomationProperties.SetName(this, $"{name} {percent}");
+        bool was = ShowsHud;
+        ShowsHud = true;
+        _face = null; // shown again in full when the HUD goes
+        _hudTimer.Stop();
+        _hudTimer.Start();
+        if (!was)
+            Resized?.Invoke();
+    }
+
+    internal void EndHud()
+    {
+        _hudTimer.Stop();
+        if (!ShowsHud)
+            return;
+        ShowsHud = false;
+        MinWidth = Least;
+        if (_shown is { } face)
+            Show(face, _lastBadges, _lastColor);
+        Resized?.Invoke();
+    }
+
+    private BarIslandFace? _shown;
     public event Action? MenuAsked;
 
     public BarIsland()
@@ -80,6 +138,7 @@ internal sealed class BarIsland : Border
         ToolTipService.SetInitialShowDelay(this, 700);
         ToolTipService.SetPlacement(this, PlacementMode.Bottom);
         _hover.Tick += (_, _) => { _hover.Stop(); Grow(true); };
+        _hudTimer.Tick += (_, _) => EndHud();
         MouseEnter += (_, _) => _hover.Start();
         MouseLeave += (_, _) => { _hover.Stop(); Grow(false); };
         MouseLeftButtonDown += (_, e) => { e.Handled = true; Pressed?.Invoke(); };
@@ -89,8 +148,11 @@ internal sealed class BarIsland : Border
     /// <summary>Shows <paramref name="face"/> with <paramref name="badges"/> beside it. Built again only when what shows changes.</summary>
     public void Show(BarIslandFace face, IReadOnlyList<IslandBadge> badges, PetColor color)
     {
+        (_shown, _lastBadges, _lastColor) = (face, badges, color);
         _pet.PetColor = color;
         _pet.ShowMood(face.Mood);
+        if (ShowsHud)
+            return; // shown when the HUD goes
         string key = string.Join(',', badges);
         if (face with { Mood = PetMood.Idle } == (_face is { } now ? now with { Mood = PetMood.Idle } : null) && key == _badges)
             return;
