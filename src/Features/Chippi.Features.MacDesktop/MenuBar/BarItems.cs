@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) Chippi contributors
 
+using Chippi.Features.MacDesktop.ControlCenter;
+
 namespace Chippi.Features.MacDesktop.MenuBar;
 
 /// <summary>
@@ -69,7 +71,7 @@ public static class BarItems
         Microphone => new(BarPressKind.Command, "mic-mute/toggle"),
         Sound => new(BarPressKind.Sound),
         HiddenIcons => new(BarPressKind.HiddenIcons),
-        Controls => new(BarPressKind.Home),
+        Controls => new(BarPressKind.Controls),
         Record => new(BarPressKind.Record, "recording"),
         CopyText => new(BarPressKind.Command, "screen-text/copy"),
         PickColor => new(BarPressKind.Command, "color-picker/pick"),
@@ -92,14 +94,14 @@ public static class BarItems
     /// </summary>
     public static bool OpensPage(string id, bool recording) => Find(id) is not null && Press(id).Kind switch
     {
-        BarPressKind.Page or BarPressKind.Home or BarPressKind.Search => true,
+        BarPressKind.Page or BarPressKind.Home or BarPressKind.Search or BarPressKind.Controls => true,
         BarPressKind.Record => !recording,
         _ => false,
     };
 
     /// <summary>
     /// The item lit while <paramref name="page"/> shows in the spot (null for the home): the page's own when it's among
-    /// <paramref name="shown"/>, else Controls, else none.
+    /// <paramref name="shown"/>, else none. Controls is lit only while Control Center is open.
     /// </summary>
     public static string? Lit(string? page, IReadOnlyList<string> shown, bool recording)
     {
@@ -114,7 +116,7 @@ public static class BarItems
                     return id;
             }
         }
-        return shown.Contains(Controls) ? Controls : null;
+        return null;
     }
 
     /// <summary>Whether an item can show on this PC now: its feature runs, the PC has a battery, a second input language.</summary>
@@ -139,50 +141,21 @@ public static class BarItems
         [.. All.Select(item => item.Id).Where(id => !shown.Contains(id) && available(id))];
 
     /// <summary>The list with <paramref name="id"/> at place <paramref name="to"/>; the same list when it isn't there or doesn't move.</summary>
-    public static IReadOnlyList<string> Moved(IReadOnlyList<string> shown, string id, int to)
-    {
-        int from = shown.ToList().IndexOf(id);
-        to = Math.Clamp(to, 0, Math.Max(0, shown.Count - 1));
-        if (from < 0 || from == to)
-            return shown;
-        var list = shown.ToList();
-        list.RemoveAt(from);
-        list.Insert(to, id);
-        return list;
-    }
+    public static IReadOnlyList<string> Moved(IReadOnlyList<string> shown, string id, int to) => ItemOrder.Moved(shown, id, to);
 
     /// <summary>The list with <paramref name="id"/> at its right end, next to the clock.</summary>
     public static IReadOnlyList<string> Added(IReadOnlyList<string> shown, string id) =>
         shown.Contains(id) || Find(id) is null ? shown : [.. shown, id];
 
-    public static IReadOnlyList<string> Removed(IReadOnlyList<string> shown, string id) => [.. shown.Where(other => other != id)];
+    public static IReadOnlyList<string> Removed(IReadOnlyList<string> shown, string id) => ItemOrder.Removed(shown, id);
 
     /// <summary>
     /// What to save after an edit turned the bar's <paramref name="before"/> into <paramref name="after"/>: the edit, with
     /// the saved items that can't show on this PC now kept, each after the item it followed (the nearest one still on the
     /// bar). They come back with what they need: a battery, a second input language, their feature.
     /// </summary>
-    public static IReadOnlyList<string> Kept(IReadOnlyList<string>? saved, IReadOnlyList<string> before, IReadOnlyList<string> after)
-    {
-        var first = new List<string>();
-        var following = new Dictionary<string, List<string>>();
-        var held = first;
-        foreach (string id in (saved ?? Start).Distinct())
-        {
-            if (after.Contains(id))
-                held = following[id] = [];
-            else if (!before.Contains(id) && Find(id) is not null)
-                held.Add(id);
-        }
-        var kept = new List<string>(first);
-        foreach (string id in after.Distinct())
-        {
-            kept.Add(id);
-            if (following.TryGetValue(id, out var behind))
-                kept.AddRange(behind);
-        }
-        return kept;
-    }
+    public static IReadOnlyList<string> Kept(IReadOnlyList<string>? saved, IReadOnlyList<string> before, IReadOnlyList<string> after) =>
+        ItemOrder.Kept(saved ?? Start, before, after, id => Find(id) is not null);
 }
 
 /// <summary>What a press on an item does.</summary>
@@ -196,6 +169,8 @@ public enum BarPressKind
     Search,
     /// <summary>Opens the home in the spot; a second press closes it.</summary>
     Home,
+    /// <summary>Opens Control Center under the bar's right end, swapping out a page there; a second press closes it.</summary>
+    Controls,
     /// <summary>Opens Screen recording (the target); while recording, stops.</summary>
     Record,
     /// <summary>Opens Chippi Settings on Output.</summary>

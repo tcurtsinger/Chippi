@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) Chippi contributors
 
+using Chippi.Features.MacDesktop.ControlCenter;
 using Chippi.Features.MacDesktop.MenuBar;
 
 namespace Chippi.Notifications.Tests;
@@ -50,5 +51,39 @@ public sealed class MenuBarItemKeysTests
         Assert.Equal(Chippi.Features.Shelf.ShelfModule.Id, Feature(BarItems.Shelf));
         Assert.Equal(Chippi.Features.QuickActions.QuickActionsModule.Id, Feature(BarItems.Actions));
         Assert.Equal(Chippi.App.Island.IslandHost.KeepAwakeModuleId, Feature(BarItems.KeepAwake));
+    }
+
+    private static string Runs(string tile) => CcTiles.Runs(tile)!.Value.Key;
+
+    private static string? TileFeature(string tile) => CcTiles.Find(tile)!.Feature;
+
+    [Fact]
+    public void Each_control_center_tile_names_its_features_own_command_or_page()
+    {
+        Assert.Equal(Chippi.Features.KeepAwake.KeepAwakeModule.TileKey + "/toggle", Runs(CcTiles.KeepAwake));
+        Assert.Equal(Chippi.Features.Sound.Mute.MicMuteModule.Id + "/toggle", Runs(CcTiles.Mic));
+        Assert.Equal(Chippi.Features.ScreenCapture.ScreenCaptureModule.Id + "/region", Runs(CcTiles.Capture));
+        Assert.Equal(Chippi.Features.Recording.RecordingModule.Page, Runs(CcTiles.Record));
+        Assert.Equal(Chippi.Features.Displays.DisplaysModule.Id, Runs(CcTiles.Displays));
+        Assert.Equal(Chippi.Features.ColorPicker.ColorPickerModule.Id + "/pick", Runs(CcTiles.PickColor));
+        Assert.Equal(Chippi.Features.ScreenText.ScreenTextModule.Id + "/copy", Runs(CcTiles.CopyText));
+        Assert.Equal(Chippi.Features.Clipboard.ClipboardFeatures.TileKey, Runs(CcTiles.Clipboard));
+        Assert.Equal(Chippi.Features.Shelf.ShelfModule.Id, Runs(CcTiles.Shelf));
+        Assert.Equal(CcModel.AudioRouting, new Chippi.Features.Sound.Routing.AudioRoutingModule().Descriptor.Id);
+    }
+
+    [Fact]
+    public void Each_control_center_tile_needs_the_feature_that_runs_it()
+    {
+        Assert.Equal(Chippi.App.Island.IslandHost.KeepAwakeModuleId, TileFeature(CcTiles.KeepAwake));
+        Assert.Equal(Chippi.Features.Sound.Mute.MicMuteModule.Id, TileFeature(CcTiles.Mic));
+        Assert.Equal(Chippi.Features.ScreenCapture.ScreenCaptureModule.Id, TileFeature(CcTiles.Capture));
+        Assert.Equal(Chippi.Features.Recording.RecordingModule.Id, TileFeature(CcTiles.Record));
+        Assert.Equal(Chippi.Features.Displays.DisplaysModule.Id, TileFeature(CcTiles.Displays));
+        Assert.Equal(Chippi.Features.Displays.DisplaysModule.Id, TileFeature(CcTiles.Display));
+        Assert.Equal(Chippi.Features.ColorPicker.ColorPickerModule.Id, TileFeature(CcTiles.PickColor));
+        Assert.Equal(Chippi.Features.ScreenText.ScreenTextModule.Id, TileFeature(CcTiles.CopyText));
+        Assert.Equal(Chippi.Features.Clipboard.ClipboardHistoryModule.Id, TileFeature(CcTiles.Clipboard));
+        Assert.Equal(Chippi.Features.Shelf.ShelfModule.Id, TileFeature(CcTiles.Shelf));
     }
 }

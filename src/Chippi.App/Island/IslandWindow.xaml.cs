@@ -76,6 +76,9 @@ public partial class IslandWindow : Window
     private static readonly IEasingFunction EaseOut = new CubicEase { EasingMode = EasingMode.EaseOut };
 
     private readonly IslandPanelWindow _panel = new();
+
+    /// <summary>Control Center's Chippi side comes from the panel's tiles.</summary>
+    internal void FeedControlCenter(Chippi.Features.MacDesktop.ControlCenter.CcSources sources) => _panel.FeedControlCenter(sources);
     private IReadOnlyList<IslandActivity> _activities = [];
     private (string Module, string Key)? _agentState;
     private IIslandTimer? _agentPeekTimer, _agentHoverTimer;
