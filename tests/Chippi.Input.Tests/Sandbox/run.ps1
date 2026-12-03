@@ -45,8 +45,8 @@ Get-ChildItem -LiteralPath $Out -Force | Remove-Item -Recurse -Force
 Set-Content -LiteralPath (Join-Path $Out 'checks.txt') -Value (($Checks | ForEach-Object { $_ -split ',' }) -join ',') -Encoding ASCII
 
 $escape = { param($value) [Security.SecurityElement]::Escape($value) }
-# vGPU off: the guest renders in software. Shutting a Sandbox down that shares the host's GPU hung the owner's PC twice
-# (2026-12-03, no bugcheck or dump), so no config here lends it the GPU.
+# vGPU off: the guest renders in software. The owner's PC hard-hung twice (2026-12-03, no bugcheck or dump) as a Sandbox
+# sharing the GPU shut down; the cause isn't proven, so no config here lends it the GPU.
 $config = @"
 <Configuration>
   <vGPU>Disable</vGPU>
@@ -65,30 +65,29 @@ $config = @"
 "@
 
 # The host starts and stops the Sandbox by its own id with wsb: the guest never shuts itself down, and no Sandbox process
-# is ever killed, since an abrupt end is what hung the host.
+# is ever killed.
 $sandboxId = [Guid]::NewGuid().ToString()
 Set-Content -LiteralPath (Join-Path $Out 'sandbox-id.txt') -Value $sandboxId -Encoding ASCII
 $started = Get-Date
-try {
+. (Join-Path $repo 'build\sandbox-stop.ps1')
+# Stops only the id this run made, also after a failure, and fails the run if it can't confirm the Sandbox is gone.
+Invoke-ChippiSandbox $sandboxId {
     wsb start --id $sandboxId --config $config
     if ($LASTEXITCODE -ne 0) { throw 'Sandbox start failed.' }
     # The probe drives real windows, so the session is shown: connect opens its window.
     Start-Process -FilePath wsb.exe -ArgumentList "connect --id $sandboxId"
+    # The guest writes results.json, then done.txt.
     $done = Join-Path $Out 'done.txt'
     while (-not (Test-Path -LiteralPath $done)) {
         if ((Get-Date) - $started -gt [TimeSpan]::FromMinutes($TimeoutMinutes)) { throw "No result after $TimeoutMinutes minutes; see $Out\probe.log" }
         Start-Sleep -Seconds 5
     }
-    # Let the guest finish writing its results before it's stopped.
-    Start-Sleep -Seconds 5
-}
-finally {
-    # Stop only the id this run made, also after a failure.
-    wsb stop --id $sandboxId
-    if ($LASTEXITCODE -ne 0) { Write-Warning "Sandbox stop failed for $sandboxId; run: wsb stop --id $sandboxId" }
 }
 $reportPath = Join-Path $Out 'results.json'
 Get-Content -LiteralPath $reportPath
+# A guest that failed still writes its report and done.txt: its error fails the run, whatever the checks.
+$report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+if ($report.error) { throw "Sandbox check failed: $($report.error); see results.json" }
 if (($Checks | ForEach-Object { $_ -split ',' }) -contains 'arrangements') {
     $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
     if ($report.error -or $report.arrangements.passed -ne $true) { throw 'Arrangements Sandbox check failed; see results.json' }
