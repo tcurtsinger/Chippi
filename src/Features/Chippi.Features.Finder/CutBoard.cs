@@ -60,18 +60,17 @@ public sealed class CutBoard(IClipboardHub clipboard)
     }
 
     /// <summary>
-    /// <paramref name="moved"/> were moved by a paste. The dimming ends only if the clipboard still holds that same cut: a
-    /// move that finishes after another window cut something else leaves the newer cut alone.
+    /// The cut read at <paramref name="sequence"/> has moved: that copy is used up, so the clipboard is emptied, as Explorer
+    /// does, and a second paste can't move a file saved at the old path since. Only that copy: a newer one (another window's
+    /// cut, even of the same files) is left alone, and so is its dimming.
     /// </summary>
-    public async Task MovedAsync(IReadOnlyList<string> moved)
+    public async Task MovedAsync(uint sequence)
     {
-        var read = await clipboard.ReadAsync();
-        if (read.Content is { Cut: true, Files: { } files } && Same(files, moved))
+        if (sequence == 0)
+            return;
+        if (await clipboard.WriteIfCurrentAsync(new ClipContent(), sequence) == ClipStatus.Ok)
             End();
     }
-
-    private static bool Same(IReadOnlyList<string> a, IReadOnlyList<string> b) =>
-        a.Count == b.Count && a.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(b);
 
     private void End(int? cut = null)
     {

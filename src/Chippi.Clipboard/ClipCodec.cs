@@ -78,9 +78,15 @@ public static class ClipCodec
     /// <summary>DROPEFFECT_MOVE for "Preferred DropEffect": a cut, as Explorer writes one.</summary>
     public static byte[] MoveEffect { get; } = [2, 0, 0, 0];
 
-    /// <summary>Whether a "Preferred DropEffect" says move: a cut, in Explorer or Finder. Anything else (or none) copies.</summary>
+    /// <summary>The most a "Preferred DropEffect" is read at: one DWORD, with room for an allocation rounded up.</summary>
+    public const int DropEffectBytes = 16;
+
+    /// <summary>
+    /// Whether a "Preferred DropEffect" says move: exactly DROPEFFECT_MOVE, as a cut in Explorer or Finder writes it.
+    /// Anything else (copy, move with link, unknown bits, none) copies.
+    /// </summary>
     public static bool IsMove(byte[]? effect) =>
-        effect is { Length: >= 4 } && (BinaryPrimitives.ReadUInt32LittleEndian(effect) & 0x3) == 0x2;
+        effect is { Length: >= 4 and <= DropEffectBytes } && BinaryPrimitives.ReadUInt32LittleEndian(effect) == 0x2;
 
     /// <summary>Reads a DIB header's size without touching the pixels. False for anything not a plain DIB.</summary>
     public static bool TryDibSize(ReadOnlySpan<byte> data, out int width, out int height)

@@ -125,6 +125,10 @@ public sealed class ModelTests
         Assert.Equal($"move {path} > {Fixture.Documents}", ops.Calls[^1]);
         Assert.False(one.IsCut(one.Items[30]));
         Assert.Equal(0, clipboard.Listening);
+        Assert.True(clipboard.Content!.IsEmpty); // used up, as Explorer does
+        int calls = ops.Calls.Count;
+        await two.PasteAsync(); // a file saved at the old path since is never moved
+        Assert.Equal(calls, ops.Calls.Count);
     }
 
     [Fact]
@@ -186,6 +190,22 @@ public sealed class ModelTests
         ops.Hold = null;
         await two.PasteAsync();
         Assert.Equal($"move {second} > {Fixture.Documents}", ops.Calls[^1]);
+    }
+
+    [Fact]
+    public async Task An_older_move_finishing_leaves_a_newer_cut_of_the_same_files()
+    {
+        var (one, two, ops, clipboard, path) = await Cut();
+        ops.Hold = new TaskCompletionSource();
+        var paste = two.PasteAsync();
+        await one.CopyAsync(cut: true); // the same file, cut again: a newer copy
+        ops.Hold.SetResult();
+        await paste;
+        Assert.True(clipboard.Content!.Cut);
+        Assert.Equal([path], clipboard.Content.Files);
+        ops.Hold = null;
+        await two.PasteAsync();
+        Assert.Equal([$"move {path} > {Fixture.Documents}", $"move {path} > {Fixture.Documents}"], ops.Calls);
     }
 
     [Fact]

@@ -86,7 +86,7 @@ public sealed class ClipboardHub : IClipboardHub, IDisposable
                 uint seen = session.Sequence;
                 var read = Read(session, out _, withCut: true);
                 // A delayed-render read runs code in the source app: drop the read if the copy moved meanwhile.
-                return session.Sequence == seen ? read : new ClipRead(ClipStatus.Busy);
+                return session.Sequence == seen ? read with { Sequence = seen } : new ClipRead(ClipStatus.Busy);
             }, cancel).ConfigureAwait(false);
         }
         catch (ClipboardBusyException)
@@ -384,7 +384,10 @@ public sealed class ClipboardHub : IClipboardHub, IDisposable
             if (files.Count > ClipLimits.Files)
                 return TooLarge(ClipLimit.Files, privacy, out limit);
             // Only a paste asks whether the files were cut: a copy a listener keeps (history) never moves anything later.
-            bool cut = withCut && session.IsAvailable(ClipFormat.DropEffect) && ClipCodec.IsMove(session.Get(ClipFormat.DropEffect));
+            // A DWORD: a bigger allocation isn't read at all, and isn't a cut.
+            bool cut = withCut && session.IsAvailable(ClipFormat.DropEffect)
+                && session.SizeOf(ClipFormat.DropEffect) is >= 4 and <= ClipCodec.DropEffectBytes
+                && ClipCodec.IsMove(session.Get(ClipFormat.DropEffect));
             return new ClipRead(ClipStatus.Ok, ClipContent.FromFiles(files) with { Cut = cut }, privacy);
         }
         ClipRead? text = null;

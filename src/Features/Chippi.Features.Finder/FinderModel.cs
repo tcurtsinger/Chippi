@@ -523,7 +523,7 @@ public sealed class FinderModel : IDisposable
             return;
         var result = await TransferCoreAsync(files, here, content.Cut);
         if (content.Cut && result?.Outcome == FileOpOutcome.Done && _services.Cut is { } board)
-            await board.MovedAsync(files);
+            await board.MovedAsync(read.Sequence);
     }
 
     private async Task AfterAsync(FileOpResult result, string failed, string? select)

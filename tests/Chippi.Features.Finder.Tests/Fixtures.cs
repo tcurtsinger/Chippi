@@ -199,7 +199,11 @@ internal static class Fixture
         }
 
         /// <summary>Another Chippi feature (Shelf, Clipboard history) writes: like Finder's own writes, listeners don't hear it.</summary>
-        public void WriteFromChippi(ClipContent content) => Content = content;
+        public void WriteFromChippi(ClipContent content)
+        {
+            Content = content;
+            _sequence++;
+        }
 
         /// <summary>Another app (Explorer) copies.</summary>
         public void CopyElsewhere(ClipContent content)
@@ -209,7 +213,19 @@ internal static class Fixture
                 listener(new ClipCopy(++_sequence, DateTimeOffset.Now, content, ClipPrivacy.None));
         }
 
-        public Task<ClipRead> ReadAsync(CancellationToken cancel = default) => Task.FromResult(new ClipRead(ClipStatus.Ok, Content));
+        public uint Sequence => _sequence;
+
+        public Task<ClipRead> ReadAsync(CancellationToken cancel = default) =>
+            Task.FromResult(Content is null || Content.IsEmpty ? new ClipRead(ClipStatus.Empty) { Sequence = _sequence } : new ClipRead(ClipStatus.Ok, Content) { Sequence = _sequence });
+
+        public Task<ClipStatus> WriteIfCurrentAsync(ClipContent content, uint sequence, CancellationToken cancel = default)
+        {
+            if (sequence != _sequence)
+                return Task.FromResult(ClipStatus.Empty);
+            Content = content;
+            _sequence++;
+            return Task.FromResult(ClipStatus.Ok);
+        }
 
         public Task<ClipStatus> WriteAsync(ClipContent content, CancellationToken cancel = default)
         {

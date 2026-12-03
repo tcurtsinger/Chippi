@@ -299,11 +299,35 @@ public sealed class HubTests : IDisposable
     [InlineData(new byte[] { 2, 0, 0, 0 }, true)] // Explorer's Cut
     [InlineData(new byte[] { 5, 0, 0, 0 }, false)] // Explorer's Copy: copy and link
     [InlineData(new byte[] { 3, 0, 0, 0 }, false)] // copy or move: the paste copies
+    [InlineData(new byte[] { 6, 0, 0, 0 }, false)] // move with link
+    [InlineData(new byte[] { 2, 0, 0, 0x80 }, false)] // an unknown high bit
     [InlineData(new byte[] { 2 }, false)] // not a DWORD
     public async Task A_paste_reads_a_cut_only_from_a_move_effect(byte[] effect, bool cut)
     {
         _clipboard.Copy(@"C:\Windows\explorer.exe", (ClipFormat.Files, ClipCodec.EncodeFiles([@"C:\a.txt"])), (ClipFormat.DropEffect, effect));
         Assert.Equal(cut, (await _hub.ReadAsync()).Content!.Cut);
+    }
+
+    [Fact]
+    public async Task An_oversized_drop_effect_is_never_read_and_copies()
+    {
+        var huge = new byte[1 << 20];
+        huge[0] = 2;
+        _clipboard.Copy(@"C:\Windows\explorer.exe", (ClipFormat.Files, ClipCodec.EncodeFiles([@"C:\a.txt"])), (ClipFormat.DropEffect, huge));
+        _clipboard.Reads.Clear();
+        Assert.False((await _hub.ReadAsync()).Content!.Cut);
+        Assert.DoesNotContain(ClipFormat.DropEffect, _clipboard.Reads); // its size was enough
+    }
+
+    [Fact]
+    public async Task A_read_names_its_copy_so_only_that_copy_is_used_up()
+    {
+        await _hub.WriteAsync(ClipContent.FromFiles([@"C:\a.txt"]) with { Cut = true });
+        var read = await _hub.ReadAsync();
+        Assert.Equal(_clipboard.Sequence, read.Sequence);
+        await _hub.WriteAsync(ClipContent.FromFiles([@"C:\a.txt"]) with { Cut = true }); // cut again
+        Assert.Equal(ClipStatus.Empty, await _hub.WriteIfCurrentAsync(new ClipContent(), read.Sequence));
+        Assert.True((await _hub.ReadAsync()).Content!.Cut);
     }
 
     [Fact]
