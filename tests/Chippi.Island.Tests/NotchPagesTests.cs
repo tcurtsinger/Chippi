@@ -265,6 +265,32 @@ public sealed class NotchPagesTests
     });
 
     [Fact]
+    public void ThePageFitterSaysWhenAnOpenPageChangesItsOwnHeight() => WpfTestThread.Run(() =>
+    {
+        var page = new Border { Height = 230 };
+        var fitter = new PageFitter { Watching = true, Child = page };
+        int changes = 0;
+        fitter.NaturalChanged += () => changes++;
+        void Lay(double height)
+        {
+            fitter.Measure(new Size(366, height));
+            fitter.Arrange(new Rect(0, 0, 366, height));
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+        }
+        Lay(230);
+        Assert.Equal((230, 0), (fitter.Natural, changes)); // opening isn't a change
+        page.Height = 302; // CPU: its title row and a taller body
+        Lay(230);
+        Assert.Equal((302, 1), (fitter.Natural, changes));
+        Lay(302); // the notch fitted it: nothing more
+        Assert.Equal(1, changes);
+        fitter.Reset(); // another page opens
+        page.Height = 120;
+        Lay(302);
+        Assert.Equal(1, changes);
+    });
+
+    [Fact]
     public void TheTransportCallsTheSessions() => WpfTestThread.Run(() =>
     {
         var media = new Media { Sessions = [Track()] };

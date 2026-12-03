@@ -48,7 +48,7 @@ public partial class IslandPanelWindow : Window
     // Reduced motion: nothing grows or slides; the panel and its pages fade in place this quickly.
     private static readonly TimeSpan ReducedFadeTime = TimeSpan.FromMilliseconds(120);
 
-    private enum Morph { Open, Page, Close }
+    private enum Morph { Open, Page, Close, Resize }
 
     // How long a failed quick switch shows its error.
     private static readonly TimeSpan FailedHold = TimeSpan.FromSeconds(4);
@@ -135,6 +135,7 @@ public partial class IslandPanelWindow : Window
         };
         Card.Width = IslandPage.Width;
         Card.Height = IslandPage.Height;
+        Fitter.NaturalChanged += OnPageResized;
         PointSharedKeys();
         EventHandler themeChanged = (_, _) => PointSharedKeys();
         ThemeManager.ThemeChanged += themeChanged;
@@ -330,6 +331,8 @@ public partial class IslandPanelWindow : Window
         Notch.Visibility = notch ? Visibility.Visible : Visibility.Collapsed;
         // In the notch a page is laid out at 366, edge to edge right of the rail; on the puck at 520 with its 12 padding.
         Card.Width = notch ? IslandGeometry.NotchContentWidth : IslandPage.Width;
+        Fitter.Watching = notch;
+        Fitter.Reset();
         Card.Padding = new Thickness(notch ? 0 : 12);
         if (Page.Content is not null)
             Attach(_page);
@@ -998,6 +1001,7 @@ public partial class IslandPanelWindow : Window
     // The old page's sections are let go before they are reused on another page (one parent each).
     private void Detach()
     {
+        Fitter.Reset(); // the next page's first height is its opening, not a change
         _headerTitle?.Dispose(); // the header's title shows again, for the puck
         _headerTitle = null;
         foreach (var panel in _attached)
@@ -1056,8 +1060,22 @@ public partial class IslandPanelWindow : Window
         RefreshControls();
         RefreshPageStatus();
         MarkOnScreen();
-        if (IsOpen && IsVisible && _page is null && (AtNotch || previousHeight != _grid.HomeHeight))
+        if (IsOpen && IsVisible && _page is null && !AtNotch && previousHeight != _grid.HomeHeight)
             Reshape(snap: _frame is null);
+    }
+
+    /// <summary>
+    /// The open notch's page changed its own height (System's overview to CPU, a search's results): the shape fits it again,
+    /// with the open's motion, at once with reduced motion. A morph already running heads for the new shape itself.
+    /// </summary>
+    private void OnPageResized()
+    {
+        if (!IsOpen || !IsVisible || !AtNotch || (_morph == Morph.Close && _frame is not null))
+            return;
+        var before = _target;
+        Reshape(snap: false);
+        if (_target != before && (_frame is null || _morph == Morph.Resize))
+            Begin(Morph.Resize);
     }
 
     /// <summary>The open notch's home, built when it first shows.</summary>
@@ -1347,6 +1365,16 @@ public partial class IslandPanelWindow : Window
         var time = _reduced ? ReducedFadeTime : _morph switch { Morph.Close => ShrinkTime, Morph.Page => PageTime, _ => AtNotch ? NotchGrowTime : GrowTime };
         // In the notch, reduced motion swaps at once: no fade, as the approved design says.
         double t = _reduced && AtNotch ? 1 : Math.Min(1, _elapsed / time);
+        if (_morph == Morph.Resize)
+        {
+            // The open notch fits its page again: the shape moves as it opened, the page stays as it is.
+            double at = _reduced ? 1 : SmoothStep(t);
+            _drawn = new Rect(Lerp(_from.X, _target.X, at), Lerp(_from.Y, _target.Y, at),
+                Lerp(_from.Width, _target.Width, at), Lerp(_from.Height, _target.Height, at));
+            Draw();
+            if (t >= 1) StopFrames();
+            return;
+        }
         if (_morph == Morph.Page)
         {
             if (_drawn != _target)
