@@ -1066,12 +1066,18 @@ public partial class IslandPanelWindow : Window
 
     /// <summary>
     /// The open notch's page changed its own height (System's overview to CPU, a search's results): the shape fits it again,
-    /// with the open's motion, at once with reduced motion. A morph already running heads for the new shape itself.
+    /// with the open's motion, at once with reduced motion. During an open or a page change the shape finishes where it was
+    /// heading first, then follows from where it's drawn: retargeting mid-way would make it jump.
     /// </summary>
     private void OnPageResized()
     {
         if (!IsOpen || !IsVisible || !AtNotch || (_morph == Morph.Close && _frame is not null))
             return;
+        if (_frame is not null && _morph is Morph.Open or Morph.Page)
+        {
+            _resizeAfter = true;
+            return;
+        }
         var before = _target;
         Reshape(snap: false);
         if (_target != before && (_frame is null || _morph == Morph.Resize))
@@ -1320,6 +1326,7 @@ public partial class IslandPanelWindow : Window
     internal bool IsMorphing => _frame is not null;
 
     private bool _petAtPuck;
+    private bool _resizeAfter; // the page changed its height during an open or a page change
 
     /// <summary>
     /// The home is showing and its footer's Chippi is exactly where the puck's is (a puck on a bottom corner): the widget's
@@ -1388,7 +1395,7 @@ public partial class IslandPanelWindow : Window
             PageShift.X = _reduced ? 0 : _pageFrom * PageSlide * Math.Pow(1 - t, 3);
             Page.RenderTransform = PageShift.X == 0 ? Transform.Identity : PageShift;
             Card.IsHitTestVisible = t >= 1;
-            if (t >= 1) StopFrames();
+            if (t >= 1) Finished();
             return;
         }
 
@@ -1418,9 +1425,23 @@ public partial class IslandPanelWindow : Window
         Morphing?.Invoke(opening, opening ? _openPhase : 1 - _openPhase);
         if (_openPhase != end)
             return;
-        StopFrames();
         if (_morph == Morph.Close)
+        {
+            StopFrames();
             Collapse();
+        }
+        else
+            Finished();
+    }
+
+    /// <summary>An open or a page change is done: a page that changed its height meanwhile gets its shape now.</summary>
+    private void Finished()
+    {
+        StopFrames();
+        if (!_resizeAfter)
+            return;
+        _resizeAfter = false;
+        OnPageResized();
     }
 
     internal static double SmoothStep(double t)
@@ -1454,6 +1475,7 @@ public partial class IslandPanelWindow : Window
     private void Collapse()
     {
         StopFrames();
+        _resizeAfter = false;
         _openPhase = 0;
         _grid.Pet.Opacity = 1;
         _radius = Corner;

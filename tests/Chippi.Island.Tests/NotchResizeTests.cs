@@ -59,5 +59,51 @@ public sealed class NotchResizeTests
         finally { panel.Close(); }
     });
 
+    [Fact]
+    public void APageThatGrowsDuringAPageChangeDoesntJumpTheShape() => WpfTestThread.Run(() =>
+    {
+        var body = new Border { Height = 230 };
+        var spec = new IslandTileSpec("system-monitor", "System", "Activity", 50, 0, () => body);
+        var panel = new IslandPanelWindow { ActivateWindow = _ => { }, IsForegroundWindow = _ => true };
+        try
+        {
+            panel.Initialize();
+            panel.SetMedia(new IslandPanelTests.FakeMedia());
+            panel.SetTiles(IslandTileContribution.Group([new IslandTileContribution("system-monitor", spec)]));
+            panel.SetSpot(true);
+            panel.SetNotch(true);
+            var from = new Rect(-20000 + 900, 0, 120, 28);
+            panel.Open(from, from, Offscreen);
+            IslandWindowTests.Settle(panel);
+
+            // The page change runs on a held clock: step it to 80%.
+            long now = panel.Clock();
+            var wall = panel.Clock;
+            panel.Clock = () => now;
+            try
+            {
+                panel.ShowPage("system-monitor");
+                IslandWindowTests.Pump(TimeSpan.Zero);
+                now += (long)(System.Diagnostics.Stopwatch.Frequency * 0.8 * 0.18); // 80% of the 180 ms page change
+                IslandWindowTests.Pump(TimeSpan.Zero);
+                Assert.True(panel.IsMorphing);
+                double before = Height(panel);
+
+                // The page grows mid-change: with the clock held, the shape stays where it's drawn.
+                body.Height = 290;
+                IslandWindowTests.Pump(TimeSpan.Zero);
+                Assert.Equal(before, Height(panel), 1);
+            }
+            finally { panel.Clock = wall; }
+
+            // As time goes on it finishes the change, then follows the page to its new height.
+            IslandWindowTests.Settle(panel);
+            IslandWindowTests.PumpUntil(() => !panel.IsMorphing && Height(panel) > 30 + 2 + 280);
+            IslandWindowTests.Settle(panel);
+            Assert.Equal(30 + 2 + 290 + 10, Height(panel), 0);
+        }
+        finally { panel.Close(); }
+    });
+
     private static double Height(IslandPanelWindow panel) => ((FrameworkElement)panel.FindName("Shape")).Height;
 }
