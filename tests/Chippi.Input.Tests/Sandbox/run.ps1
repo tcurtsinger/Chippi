@@ -82,12 +82,13 @@ Invoke-ChippiSandbox $sandboxId {
         if ((Get-Date) - $started -gt [TimeSpan]::FromMinutes($TimeoutMinutes)) { throw "No result after $TimeoutMinutes minutes; see $Out\probe.log" }
         Start-Sleep -Seconds 5
     }
+    # A guest that failed still writes its report and done.txt: its error fails the run, whatever the checks. Read here,
+    # so a failed stop after it is reported beside it.
+    Get-Content -LiteralPath (Join-Path $Out 'results.json')
+    $report = Get-Content -LiteralPath (Join-Path $Out 'results.json') -Raw | ConvertFrom-Json
+    if ($report.error) { throw "Sandbox check failed: $($report.error); see results.json" }
 }
 $reportPath = Join-Path $Out 'results.json'
-Get-Content -LiteralPath $reportPath
-# A guest that failed still writes its report and done.txt: its error fails the run, whatever the checks.
-$report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
-if ($report.error) { throw "Sandbox check failed: $($report.error); see results.json" }
 if (($Checks | ForEach-Object { $_ -split ',' }) -contains 'arrangements') {
     $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
     if ($report.error -or $report.arrangements.passed -ne $true) { throw 'Arrangements Sandbox check failed; see results.json' }
