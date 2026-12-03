@@ -40,8 +40,12 @@ internal sealed class QuickLookCard : Border
         _palette = palette;
         _live = live;
         Width = CardWidth;
+        Height = HeaderHeight + StageHeight;
+        VerticalAlignment = VerticalAlignment.Center;
+        HorizontalAlignment = HorizontalAlignment.Center;
         CornerRadius = new CornerRadius(live ? 0 : 14);
-        Background = glass ? Brushes.Transparent : palette.Glass;
+        // Over the view (no blur behind it) the card is near solid; in its window Windows' acrylic is the glass.
+        Background = glass ? Brushes.Transparent : palette.GlassSolid;
         BorderBrush = live ? null : palette.GlassEdge;
         BorderThickness = new Thickness(live ? 0 : 1);
         ClipToBounds = true;

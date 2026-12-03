@@ -280,8 +280,9 @@ public sealed class FinderModel : IDisposable
     {
         if (!Directory.Exists(folder))
             return false;
-        var favorites = Engine.Sidebar.Add(Settings.Favorites, folder, Sidebar);
-        if (ReferenceEquals(favorites, Settings.Favorites))
+        var before = Settings.Favorites;
+        var favorites = Engine.Sidebar.Add(before, folder, Sidebar);
+        if (favorites.Count == before.Count)
             return false;
         SetFavorites(favorites);
         return true;

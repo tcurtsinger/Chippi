@@ -10,6 +10,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shell;
+using System.Windows.Threading;
 using Chippi.Features.Finder.Engine;
 using Chippi.UI.Controls;
 
@@ -62,8 +63,9 @@ internal sealed class FinderView : Grid, IFinderHost
         _sidebar = new SidebarView(model, palette, glass);
         Children.Add(_sidebar);
         var splitter = new Thumb { Width = 6, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, -3, 0), Cursor = Cursors.SizeWE, Opacity = 0 };
-        splitter.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = new FrameworkElementFactory(typeof(Border)) };
-        ((FrameworkElementFactory)splitter.Template.VisualTree).SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        var grip = new FrameworkElementFactory(typeof(Border));
+        grip.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        splitter.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = grip };
         splitter.DragDelta += (_, e) => _sideColumn.Width = new GridLength(Math.Clamp(_sideColumn.ActualWidth + e.HorizontalChange, FinderSettings.MinSidebar, FinderSettings.MaxSidebar));
         splitter.DragCompleted += (_, _) => Model.SetSidebarWidth(_sideColumn.ActualWidth);
         WindowChrome.SetIsHitTestVisibleInChrome(splitter, true);
@@ -245,6 +247,8 @@ internal sealed class FinderView : Grid, IFinderHost
         }
         body.Reload();
         body.RevealFocus();
+        // A view just shown has no layout yet: reveal the selection again once it has.
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => _body?.RevealFocus());
     }
 
     private void OnSelection()

@@ -29,6 +29,7 @@ public sealed class FinderPalette
             Stripe = Solid(127, 127, 127, 0.05);
             Dim = Solid(0, 0, 0, 0.18);
             Glass = Solid(246, 246, 248, 0.86);
+            GlassSolid = Solid(246, 246, 248, 0.97);
             GlassText = Text;
             GlassButton = Solid(0, 0, 0, 0.07);
             GlassEdge = Solid(0, 0, 0, 0.1);
@@ -51,6 +52,7 @@ public sealed class FinderPalette
             Stripe = Solid(127, 127, 127, 0.05);
             Dim = Solid(0, 0, 0, 0.25);
             Glass = Solid(30, 30, 36, 0.82);
+            GlassSolid = Solid(30, 30, 36, 0.97);
             GlassText = Solid(0xFF, 0xFF, 0xFF);
             GlassButton = Solid(255, 255, 255, 0.12);
             GlassEdge = Solid(255, 255, 255, 0.12);
@@ -87,6 +89,8 @@ public sealed class FinderPalette
     public Brush Stripe { get; }
     public Brush Dim { get; }
     public Brush Glass { get; }
+    /// <summary>Quick Look's card where nothing blurs what's behind it.</summary>
+    public Brush GlassSolid { get; }
     public Brush GlassText { get; }
     public Brush GlassButton { get; }
     public Brush GlassEdge { get; }

@@ -40,7 +40,8 @@ public static partial class FinderFormat
     public static string Status(int items, int selected, long? free)
     {
         var line = new StringBuilder();
-        line.Append(selected > 0 ? $"{selected} of {items} selected" : items == 1 ? "1 item" : $"{items} items");
+        string count = items.ToString("N0", CultureInfo.CurrentCulture);
+        line.Append(selected > 0 ? $"{selected.ToString("N0", CultureInfo.CurrentCulture)} of {count} selected" : items == 1 ? "1 item" : $"{count} items");
         if (free is { } bytes)
             line.Append(", ").Append(Size(bytes)).Append(" available");
         return line.ToString();
