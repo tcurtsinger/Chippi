@@ -42,7 +42,14 @@ public sealed record IslandTileToggle(Func<bool> IsOn, Func<Task> Toggle, string
 /// <param name="Set">Sets the volume, 0 to 1. Called on the UI thread for every step of a drag, so it coalesces.</param>
 /// <param name="Muted">Whether the output is muted; null where the tile can't tell (the home then never shows it muted).</param>
 /// <param name="SetMuted">Mutes or unmutes the output; null where the tile can't (the speaker is then just a glyph).</param>
-public sealed record IslandTileVolume(Func<double?> Level, Action<double> Set, Func<bool>? Muted = null, Func<bool, Task>? SetMuted = null);
+public sealed record IslandTileVolume(Func<double?> Level, Action<double> Set, Func<bool>? Muted = null, Func<bool, Task>? SetMuted = null)
+{
+    /// <summary>Called before a gesture's first <see cref="Set"/> (a drag, or one key's step): a level that moves from a baseline takes it here.</summary>
+    public Action? Begin { get; init; }
+
+    /// <summary>Called after the gesture's last <see cref="Set"/>.</summary>
+    public Action? End { get; init; }
+}
 
 /// <summary>
 /// One module's part of an island tile (docs/phase-3/architecture.md §5).
@@ -63,6 +70,9 @@ public sealed record IslandTileSpec(string Key, string Name, string Icon, int Or
 
     /// <summary>The home's volume slider; null for every tile but the one that owns the system volume.</summary>
     public IslandTileVolume? Volume { get; init; }
+
+    /// <summary>The macOS shell's Controls home's Display slider: every display's brightness, as Displays' All slider moves it; null for every other tile.</summary>
+    public IslandTileVolume? Brightness { get; init; }
 
     /// <summary>On a shared tile, the status of the module with the highest priority that set one shows ("Mic muted" over the output).</summary>
     public int StatusPriority { get; init; }
@@ -229,6 +239,9 @@ public sealed record IslandTileGroup(string Key, IReadOnlyList<IslandTileContrib
 
     /// <summary>The first part's volume slider, or null.</summary>
     public IslandTileVolume? Volume => Parts.Select(p => p.Spec.Volume).FirstOrDefault(v => v is not null);
+
+    /// <summary>The first part's brightness slider, or null.</summary>
+    public IslandTileVolume? Brightness => Parts.Select(p => p.Spec.Brightness).FirstOrDefault(v => v is not null);
 
     public bool StatusOnPage => Parts.Any(p => p.Spec.StatusOnPage);
 

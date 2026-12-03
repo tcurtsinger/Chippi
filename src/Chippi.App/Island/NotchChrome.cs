@@ -117,15 +117,18 @@ internal sealed class NotchChrome : Canvas
         }
         _rail.Children.Add(new Border { Height = 1, Background = Divider, Margin = new Thickness(6, 3, 6, 3) });
         _rail.Children.Add(_settings);
-        Light(_lit);
+        Light(_lit, _title.Text);
     }
 
-    /// <summary>The page showing: its rail button is lit and is the rail's one tab stop, and the band names it.</summary>
-    public void Light(string? key)
+    /// <summary>
+    /// The page showing: its rail button is lit and is the rail's one tab stop, and the band names it (a page off the rail,
+    /// opened from the bar, by <paramref name="name"/>).
+    /// </summary>
+    public void Light(string? key, string? name = null)
     {
         _lit = key;
         var lit = _buttons.FirstOrDefault(b => b.Page.Key == key);
-        _title.Text = lit.Page?.Name ?? key ?? "Controls";
+        _title.Text = lit.Page?.Name ?? (string.IsNullOrEmpty(name) ? null : name) ?? key ?? "Controls";
         foreach (var (page, button) in _buttons)
         {
             bool on = page.Key == key;

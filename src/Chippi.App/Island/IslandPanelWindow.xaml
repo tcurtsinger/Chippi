@@ -30,7 +30,9 @@
         <!-- The gallery or a full 520 × 360 page, placed where the shape is heading. A new page slides in from its side
              inside the card, whose clip keeps it to the shape (IslandPanelWindow.PageShift). -->
         <Border x:Name="Card" Padding="12" Opacity="0" TextElement.Foreground="{DynamicResource IslandTextBrush}">
-            <ContentControl x:Name="Page" Focusable="False" />
+            <island:PageFitter x:Name="Fitter">
+                <ContentControl x:Name="Page" Focusable="False" />
+            </island:PageFitter>
         </Border>
     </Canvas>
 </Window>

@@ -37,6 +37,17 @@ public sealed partial class DisplaysModule : IFeatureModule, IDisplaysPageModel
 
     private DisplaysIslandView View() => _view ??= new DisplaysIslandView(this);
 
+    /// <summary>
+    /// The macOS shell's Display level: every display, moved from where each was when the gesture began, so a drag up
+    /// and back puts each where it was even past a cap (50% and 90%, dragged to 70% and back, are 50% and 90% again).
+    /// </summary>
+    internal static IslandTileVolume BrightnessLevel(DisplayBrightness engine) =>
+        new(() => engine.AllLevel() is { } level ? level / 100.0 : null, value => engine.MoveAll((int)Math.Round(value * 100)))
+        {
+            Begin = () => engine.BeginAll(),
+            End = engine.EndAll,
+        };
+
     /// <param name="createBus">The monitors' bus; the app passes the real one (DDC/CI), tests a fake.</param>
     public DisplaysModule(Func<IMonitorBus>? createBus = null, Func<IReadOnlyList<DisplayInfo>>? displays = null, Func<nint?>? underPointer = null,
         Func<long>? nowMs = null, Action<TimeSpan>? sleep = null, Func<string, IHotkey>? createHotkey = null)
@@ -82,7 +93,11 @@ public sealed partial class DisplaysModule : IFeatureModule, IDisplaysPageModel
         }
         context.Ui.SetSettingsPage(_ => new DisplaysSettingsPage(this));
         context.Ui.AddIslandTile(new IslandTileSpec(Id, "Displays", nameof(LucideIcons.Sun), Order: 65, SectionOrder: 0, () => View())
-            { CreateHeader = () => View().Header });
+        {
+            CreateHeader = () => View().Header,
+            // The macOS shell's Display slider moves every display as the All displays slider does: from one baseline a gesture.
+            Brightness = BrightnessLevel(engine),
+        });
         context.Ui.AddCommands(Commands);
         context.Ui.AddCommandSearch(Values);
         AddSlot(context, DisplaysShortcuts.BrightnessUp, () => Settings.BrightnessUp, OnBrightness(+1));

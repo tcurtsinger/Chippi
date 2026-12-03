@@ -87,6 +87,13 @@ public sealed class PageTests
     }
 
     [Fact]
+    public void The_page_fits_the_macOS_shells_notch_at_366() => WpfTestThread.Run(() =>
+    {
+        using var h = Busy(6);
+        NotchFit.Check(new AgentsIslandView(h.Module), "Agents");
+    });
+
+    [Fact]
     public void A_reused_session_row_changes_its_icon_when_the_provider_changes() => WpfTestThread.Run(() =>
     {
         using var h = Busy(1);

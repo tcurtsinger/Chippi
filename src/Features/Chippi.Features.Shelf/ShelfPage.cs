@@ -39,6 +39,7 @@ internal sealed class ShelfPage : UserControl
     private readonly StackPanel _caution = Caution();
     private readonly DockPanel _actions = new() { Height = ActionsHeight, Margin = new Thickness(0, Gap, 0, 0) };
     private int _columns = 6;
+    private double _width = IslandPage.BodyWidth; // the body's width: 496 on the puck, 366 in the macOS shell's notch
     private readonly Dictionary<long, (byte[] Png, BitmapSource Image)> _thumbnails = []; // by item, checked against its bytes
     private IReadOnlyList<ShelfItem> _shown = [];
     private long? _selected;
@@ -86,7 +87,17 @@ internal sealed class ShelfPage : UserControl
         _actions.Children.Add(_caution);
 
         DockPanel.SetDock(_actions, Dock.Bottom);
-        Content = new DockPanel { Children = { _actions, new Grid { Children = { _zone, _grid } } } };
+        var body = new Grid { Children = { _zone, _grid } };
+        // The tiles share the body's width, whatever the island gives it.
+        body.SizeChanged += (_, e) =>
+        {
+            if (e.NewSize.Width > 0 && Math.Abs(e.NewSize.Width - _width) > 0.5)
+            {
+                _width = e.NewSize.Width;
+                Refresh();
+            }
+        };
+        Content = new DockPanel { Children = { _actions, body } };
         AutomationProperties.SetName(this, "Shelf");
 
         AllowDrop = true;
@@ -141,7 +152,8 @@ internal sealed class ShelfPage : UserControl
         _items.Children.Clear();
         bool slot = _over && !empty;
         var shown = _shown.Take(ShelfService.MaxItems - (slot ? 1 : 0)).ToList(); // more only from before the limit; they stay kept
-        var layout = Layout(shown.Count + (slot ? 1 : 0));
+        var layout = Layout(shown.Count + (slot ? 1 : 0), _width);
+        _items.Width = _width;
         _columns = layout.Columns;
         int index = 0;
         if (slot)
@@ -166,12 +178,12 @@ internal sealed class ShelfPage : UserControl
 
     /// <summary>
     /// Columns, rows and tile size for <paramref name="cells"/> tiles (brief Part D #7): 6 × 3 at 76 × 66
-    /// from the top, then 7 × 4 and 8 × 5 filling the space above the actions.
+    /// from the top, then 7 × 4 and 8 × 5 filling the space above the actions, across <paramref name="body"/>.
     /// </summary>
-    internal static (int Columns, int Rows, double Width, double Height) Layout(int cells)
+    internal static (int Columns, int Rows, double Width, double Height) Layout(int cells, double body = IslandPage.BodyWidth)
     {
         var (columns, rows) = cells <= 18 ? (6, 3) : cells <= 28 ? (7, 4) : (8, 5);
-        double width = (IslandPage.BodyWidth - (columns - 1) * Gap) / columns;
+        double width = (body - (columns - 1) * Gap) / columns;
         double height = columns == 6 ? 66 : (GridHeight - (rows - 1) * Gap) / rows;
         return (columns, rows, width, height);
     }

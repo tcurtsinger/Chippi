@@ -197,6 +197,26 @@ public sealed class DisplayBrightnessTests
     }
 
     [Fact]
+    public void The_notchs_Display_level_keeps_one_baseline_for_a_gesture()
+    {
+        using var rig = Two();
+        rig["A"].Levels[Vcp.Brightness] = 50;
+        rig["B"].Levels[Vcp.Brightness] = 90;
+        rig.Engine.Refresh();
+        Until(() => rig.Engine.Statuses[1].Brightness == 90);
+        var level = DisplaysModule.BrightnessLevel(rig.Engine);
+        Assert.Equal(0.5, level.Level());
+
+        // A drag up past B's cap and back: each display ends where it began.
+        level.Begin!();
+        level.Set(0.7);
+        Until(() => rig.Engine.Statuses[0].Brightness == 70 && rig.Engine.Statuses[1].Brightness == 100, "up");
+        level.Set(0.5);
+        Until(() => rig.Engine.Statuses[0].Brightness == 50 && rig.Engine.Statuses[1].Brightness == 90, "back");
+        level.End!();
+    }
+
+    [Fact]
     public void All_displays_moves_contrast_and_a_queued_write_shows_as_the_level()
     {
         using var rig = Two();

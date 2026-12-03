@@ -52,6 +52,25 @@ public sealed class ScratchpadModuleTests
         finally { module.StopAsync(default).GetAwaiter().GetResult(); }
     });
     [Fact]
+    public void The_page_fits_the_macOS_shells_notch_at_366() => WpfTestThread.Run(() =>
+    {
+        var document = ScratchpadDocument.Empty();
+        for (int i = 0; i < 6; i++) document = document.Add();
+        var store = new Store { Document = document };
+        var ui = new Ui();
+        var module = new ScratchpadModule(_ => store);
+        var context = new ModuleContext("scratchpad", new Settings(), NullLogger.Instance, new IslandActivityHub().CreatePublisher("scratchpad"), ui);
+        module.StartAsync(context, default).GetAwaiter().GetResult();
+        try
+        {
+            var page = Assert.IsType<ScratchpadPage>(ui.Spec.CreateSection());
+            page.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            NotchFit.Check(page, "Scratchpad");
+        }
+        finally { module.StopAsync(default).GetAwaiter().GetResult(); }
+    });
+
+    [Fact]
     public void Settings_page_shares_the_islands_notes_so_an_edit_shows_in_both() => WpfTestThread.Run(() =>
     {
         var store = new Store();

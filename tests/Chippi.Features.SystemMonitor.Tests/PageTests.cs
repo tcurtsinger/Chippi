@@ -409,6 +409,71 @@ public sealed class PageTests
         });
     }
 
+    [Fact]
+    public void Every_page_fits_the_macOS_shells_notch_at_366() => WpfTestThread.Run(() => OnCulture(() =>
+    {
+        string? shots = Environment.GetEnvironmentVariable("CHIPPI_ISLAND_SHOTS") is { Length: > 0 } folder ? folder : null;
+        foreach (bool laptop in new[] { false, true })
+        {
+            var (module, view, _) = Start();
+            try
+            {
+                view.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                view.Show(Desktop(laptop: laptop));
+                foreach (Detail? page in new Detail?[] { null }.Concat(laptop ? [Detail.Battery, Detail.Temperature] : Enum.GetValues<Detail>().Cast<Detail?>()))
+                {
+                    if (page is { } detail) view.Open(detail);
+                    var host = new Border { Width = 366, Child = view };
+                    host.Measure(new Size(366, 360));
+                    host.Arrange(new Rect(0, 0, 366, 360));
+                    host.UpdateLayout();
+                    foreach (var shown in Visible(view))
+                    {
+                        double right = shown.TranslatePoint(new Point(shown.ActualWidth, 0), view).X;
+                        Assert.True(right <= 366.5, $"{page?.ToString() ?? "Overview"}: {shown.GetType().Name} {(shown as TextBlock)?.Text} ends at {right:0.#}");
+                    }
+                    if (shots is not null)
+                        Save(host, shots, $"notch-system-{(page?.ToString() ?? "overview").ToLowerInvariant()}{(laptop ? "-laptop" : "")}.png");
+                    host.Child = null;
+                    if (page is not null) view.Back();
+                }
+            }
+            finally { module.StopAsync(default).GetAwaiter().GetResult(); }
+        }
+    }));
+
+    private static IEnumerable<FrameworkElement> Visible(DependencyObject root)
+    {
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            if (System.Windows.Media.VisualTreeHelper.GetChild(root, i) is not FrameworkElement child || child.Visibility != Visibility.Visible)
+                continue;
+            if (child.Visibility != Visibility.Visible || child.ActualWidth <= 0)
+                continue;
+            if (child is TextBlock or Control or System.Windows.Shapes.Shape)
+                yield return child;
+            foreach (var nested in Visible(child))
+                yield return nested;
+        }
+    }
+
+    private static void Save(FrameworkElement host, string folder, string name)
+    {
+        var black = new Border { Background = System.Windows.Media.Brushes.Black, Child = host, Padding = new Thickness(8) };
+        black.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "IslandTextBrush");
+        black.Measure(new Size(382, 376));
+        black.Arrange(new Rect(0, 0, 382, 376));
+        black.UpdateLayout();
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(764, 752, 192, 192, System.Windows.Media.PixelFormats.Pbgra32);
+        bitmap.Render(black);
+        var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+        System.IO.Directory.CreateDirectory(folder);
+        using (var file = System.IO.File.Create(System.IO.Path.Combine(folder, name)))
+            png.Save(file);
+        black.Child = null;
+    }
+
     internal static IEnumerable<T> Find<T>(DependencyObject root) where T : DependencyObject
     {
         if (root is T item) yield return item;
