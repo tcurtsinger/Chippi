@@ -121,6 +121,40 @@ public static class IslandGeometry
         return new Rect(new Point(Math.Max(work.Left + inset, work.Right - inset - size.Width), work.Top + drop), size);
     }
 
+    // ----- The macOS shell's notch (Shared/island-notch-brief.md; Designs/macos-island/a-notch.html) -----
+
+    /// <summary>The open notch's width, its band's height and its body's insets (left, top, right, bottom), in DIPs.</summary>
+    public const double NotchWidth = 420, NotchBand = 30, NotchRail = 30, NotchRailGap = 8;
+    public static readonly Thickness NotchBody = new(6, 2, 10, 10);
+
+    /// <summary>The width a page's content gets in the open notch: 366.</summary>
+    public const double NotchContentWidth = NotchWidth - 6 - NotchRail - NotchRailGap - 10;
+
+    /// <summary>
+    /// The open notch: <see cref="NotchWidth"/> wide, centered on the display and flush with its top, over the menu bar;
+    /// as tall as the band, a page of <paramref name="contentHeight"/> DIPs and the body's insets. Fitted to the display.
+    /// <paramref name="monitor"/> is the display's bounds, in physical pixels.
+    /// </summary>
+    public static Rect NotchPanelRect(Rect monitor, double scale, double contentHeight)
+    {
+        double height = NotchBand + NotchBody.Top + contentHeight + NotchBody.Bottom;
+        double fit = Math.Min(scale, Math.Min(Math.Max(1, monitor.Width - 2 * Gap * scale) / NotchWidth, Math.Max(1, monitor.Height - Gap * scale) / height));
+        var size = new Size(NotchWidth * fit, height * fit);
+        return new Rect(new Point(Math.Round(monitor.Left + (monitor.Width - size.Width) / 2), monitor.Top), size);
+    }
+
+    /// <summary>
+    /// Whether a press at <paramref name="physical"/> closes the open notch: a left press on the notch at rest, which the open
+    /// notch covers, as a press there opened it. Not while Peek holds it. <paramref name="notch"/> is the notch at rest, in
+    /// physical pixels, or null when none shows.
+    /// </summary>
+    public static bool PressClosesNotch(Point physical, bool left, bool peeking, bool atNotch, Rect? notch) =>
+        left && !peeking && atNotch && notch is { } rest && rest.Contains(physical);
+
+    /// <summary>Where a page's content sits in the open notch, in DIPs from its top-left: right of the rail, under the band.</summary>
+    public static Rect NotchContent(double contentHeight) =>
+        new(NotchBody.Left + NotchRail + NotchRailGap, NotchBand + NotchBody.Top, NotchContentWidth, contentHeight);
+
     /// <summary>What the spot's panel unrolls from and rolls back into: its own top edge, a DIP tall.</summary>
     public static Rect SpotSource(Rect work, double scale)
     {

@@ -27,6 +27,9 @@ internal sealed class MenuBarWindow : Window
 {
     public const double Height28 = 28;
 
+    /// <summary>Clear room under the 28 strip, which passes every click through: the notch grows into it under a pointer, with its shadow.</summary>
+    public const double NotchRoom = 24;
+
     /// <summary>The app's name is never cut shorter than this.</summary>
     private const double LeastName = 48;
 
@@ -49,6 +52,7 @@ internal sealed class MenuBarWindow : Window
     private BatteryGlyph? _battery;
     private readonly ChippiPet _pet = new() { Size = 17, IsDecorative = true, Mood = PetMood.Idle };
     private readonly BarIsland _island = new() { Visibility = Visibility.Collapsed };
+    private readonly System.Windows.Shapes.Rectangle _strip28 = new() { Height = Height28, Fill = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)) };
     private BarIslandFace? _face;
     private PetColor _faceColor;
     private BarInk? _islandInk;
@@ -83,19 +87,21 @@ internal sealed class MenuBarWindow : Window
         ShowInTaskbar = false;
         ShowActivated = false;
         Topmost = true;
-        // Alpha 1 of 255: invisible, and still the bar's (a fully clear pixel of a layered window clicks through).
-        Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+        // The strip is alpha 1 of 255: invisible, and still the bar's. The room under it is fully clear, so it clicks through.
+        Background = Brushes.Transparent;
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         FontSize = 13;
         UseLayoutRounding = true;
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
         Content = _root;
+        _root.Children.Add(_strip28);
         _root.Children.Add(_left);
         _root.Children.Add(_right);
         _root.Children.Add(_island);
         Canvas.SetTop(_island, BarIsland.Top);
         _island.Pressed += () => _bar.IslandPressed();
         _island.MenuAsked += IslandMenu;
+        _island.Resized += Arrange;
 
         _pet.PetColor = bar.Shell.PetColor;
         _mark = new BarItem(_pet, "Chippi", inset: 6);
@@ -154,9 +160,10 @@ internal sealed class MenuBarWindow : Window
         Bounds = new Rect(area.Monitor.Left, area.Monitor.Top, area.Monitor.Width, height);
         if (!_hidden)
             _appBar?.Reserve(ScreenEdge.Top, area.Monitor, height);
-        Native.Place(_hwnd, Bounds);
+        Native.Place(_hwnd, new Rect(Bounds.X, Bounds.Y, Bounds.Width, height + Math.Round(NotchRoom * area.Scale)));
         _root.Width = Bounds.Width / Scale;
-        _root.Height = Height28;
+        _root.Height = Height28 + NotchRoom;
+        _strip28.Width = _root.Width;
         Arrange();
     }
 
@@ -193,6 +200,14 @@ internal sealed class MenuBarWindow : Window
     /// <summary>The island's ink, from the wallpaper under the bar's middle.</summary>
     internal BarInk IslandInk => _islandInk ?? BarInk.Light;
 
+    /// <summary>The notch at rest on the screen, in physical pixels: what the open notch grows from; null while it doesn't show.</summary>
+    public Rect? NotchOnScreen() => !_hidden && IslandAt is { } at && Bounds.Width > 0
+        ? new Rect(Bounds.X + Math.Round(at.X * Scale), Bounds.Y, Math.Round(at.Width * Scale), Math.Round(BarIsland.Tall * Scale))
+        : null;
+
+    /// <summary>The notch, for the tests.</summary>
+    internal BarIsland? Notch => _island.Visibility == Visibility.Visible ? _island : null;
+
     /// <summary>The island's place on the bar, DIPs from its left, as last laid out; null on a bar without it.</summary>
     internal Rect? IslandAt => _island.Visibility == Visibility.Visible ? new Rect(Canvas.GetLeft(_island), BarIsland.Top, _island.ActualWidth, BarIsland.Tall) : null;
 
@@ -200,10 +215,7 @@ internal sealed class MenuBarWindow : Window
     {
         var island = _strip.Ink(_islandSpan.From, _islandSpan.To, _islandInk);
         if (force || island != _islandInk)
-        {
-            _islandInk = island;
-            _island.SetInk(island);
-        }
+            _islandInk = island; // the notch is black whatever the wallpaper; the reading stays for the shots
         var left = _strip.Ink(_leftSpan.From, _leftSpan.To, _leftInk);
         var right = _strip.Ink(_rightSpan.From, _rightSpan.To, _rightInk);
         if (!force && left == _leftInk && right == _rightInk)
@@ -291,7 +303,14 @@ internal sealed class MenuBarWindow : Window
     {
         _status = status;
         Refresh();
+        // A change of the volume shows in the notch for a moment; the first reading, or a lost output, doesn't.
+        var volume = (status.Volume, status.Muted);
+        if (_heard is { Volume: not null } before && volume.Volume is { } now && volume != before && _island.Visibility == Visibility.Visible)
+            _island.ShowHud(volume.Muted || now == 0 ? LucideIcons.VolumeMuted : LucideIcons.Volume, volume.Muted ? 0 : now / 100.0, "Volume");
+        _heard = volume;
     }
+
+    private (int? Volume, bool Muted)? _heard;
 
     // ----- The island and the spot -----
 
@@ -312,7 +331,6 @@ internal sealed class MenuBarWindow : Window
         }
         _island.Visibility = Visibility.Visible;
         _island.Show(face, IslandBadges(face, _states, _ids), _faceColor);
-        _island.SetInk(IslandInk);
     }
 
     /// <summary>A state rides beside the island unless the bar has its icon, or the island itself is showing it.</summary>
@@ -363,6 +381,8 @@ internal sealed class MenuBarWindow : Window
             element.Visibility == Visibility.Visible && new Rect(element.TranslatePoint(new Point(), _root), element.RenderSize).Contains(local);
         return Over(_island) || _items.Any(i => Over(i.Item) && BarItems.OpensPage(i.Id, _states.Recording is not null));
     }
+
+    public void OpenIslandMenu() => IslandMenu();
 
     private void IslandMenu()
     {
@@ -579,10 +599,11 @@ internal sealed class MenuBarWindow : Window
     internal Canvas LayOut(double width)
     {
         _root.Width = width;
-        _root.Height = Height28;
+        _root.Height = Height28 + NotchRoom;
+        _strip28.Width = width;
         Arrange();
-        _root.Measure(new Size(width, Height28));
-        _root.Arrange(new Rect(0, 0, width, Height28));
+        _root.Measure(new Size(width, Height28 + NotchRoom));
+        _root.Arrange(new Rect(0, 0, width, Height28 + NotchRoom));
         _root.UpdateLayout();
         return _root;
     }

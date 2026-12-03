@@ -216,6 +216,7 @@ public partial class IslandWindow : Window
         _panel.Activated += (_, _) => IslandNative.Raise(_hwnd);
         _panel.EscapePressed += (_, _) => CloseIsland();
         _panel.CloseRequested += (_, _) => CloseIsland();
+        _panel.Notch.MoreAsked += _ => _more?.Invoke();
         _panel.SettingsRequested += (_, _) =>
         {
             CloseIsland(immediate: true);
@@ -712,7 +713,14 @@ public partial class IslandWindow : Window
             _pageToggle.Forget();
             return;
         }
+        // The open notch covers the notch at rest: a second press there closes it, as a press on the notch at rest opened it.
+        if (IslandGeometry.PressClosesNotch(physical, left, _peeking, _panel.AtNotch, _panel.AtNotch ? _notch?.Invoke() : null))
+        {
+            Dispatcher.BeginInvoke(() => CloseIsland());
+            return;
+        }
         if (_peeking || _panel.Covers(physical) || (IsVisible && CoversWidget(physical)) || (left && _keepsPanel?.Invoke(physical) == true)
+            || (_panel.AtNotch && _panel.Notch.Pinned)
             || Menu.IsOpen || Mouse.Captured is not null)
             return;
         _pageToggle.ClosedByPress(_panel.CurrentPage, Environment.TickCount64);
@@ -869,7 +877,9 @@ public partial class IslandWindow : Window
         }
         // A reversal can still have a half-unfolded bar underneath it. Land there first;
         // the remaining unfold or a change of activity takes over after the panel hides.
-        if (Docked && _spotArea is { } spot)
+        if (Docked && _panel.AtNotch && (_notch?.Invoke() ?? _notchFrom) is { } notch)
+            _panel.CloseIsland(immediate, notch, 0, false); // back into the notch, as wide as it is now
+        else if (Docked && _spotArea is { } spot)
             _panel.CloseIsland(immediate, IslandGeometry.SpotSource(spot.Work, spot.Scale), 0, false);
         else
         {
@@ -889,6 +899,8 @@ public partial class IslandWindow : Window
 
     private Func<nint>? _spotMonitor;
     private Func<Point, bool>? _keepsPanel;
+    private Func<Rect?>? _notch; // the macOS shell's notch at rest, in physical pixels
+    private Rect? _notchFrom; // the notch the open panel grew from
     private MonitorArea? _spotArea;
 
     /// <summary>The Mac-style desktop's island is the widget: the puck hides, and the panel opens in the spot.</summary>
@@ -906,8 +918,10 @@ public partial class IslandWindow : Window
     /// whose bar was just pressed (0 for none); <paramref name="keepsPanel"/> is whether a press is on the island or on a
     /// bar icon that opens a page, which leaves the panel as it is.
     /// </summary>
-    internal void SetSpot(Func<nint>? monitor, Func<Point, bool>? keepsPanel)
+    internal void SetSpot(Func<nint>? monitor, Func<Point, bool>? keepsPanel, Func<Rect?>? notch = null, Action? more = null)
     {
+        _notch = notch;
+        _more = more;
         if ((monitor is not null) == Docked)
         {
             (_spotMonitor, _keepsPanel) = (monitor, keepsPanel);
@@ -947,6 +961,9 @@ public partial class IslandWindow : Window
             ShowPage(key);
         else
             OpenIsland();
+        // A press on the notch earns the foreground: the rail takes the keyboard, so Up, Down, Enter and Esc work.
+        if (_panel.IsOpen && _panel.AtNotch)
+            _panel.TakeKeyboard();
     }
 
     /// <summary>
@@ -981,10 +998,21 @@ public partial class IslandWindow : Window
     {
         if (!_enabled || SpotArea() is not { } area)
             return;
+        // On the main display the notch grows in place; a second display's bar has no notch, so its page hangs in the spot.
+        var notch = area.Handle == Displays.Main ? _notch?.Invoke() : null;
+        if (_panel.IsOpen && _panel.AtNotch != notch.HasValue)
+            _panel.CloseIsland(immediate: true);
+        _panel.SetNotch(notch.HasValue);
         _spotArea = area;
-        _panel.Open(IslandGeometry.SpotCorner(area.Work, area.Scale), IslandGeometry.SpotSource(area.Work, area.Scale), area);
+        _notchFrom = notch;
+        if (notch is { } from)
+            _panel.Open(from, from, area);
+        else
+            _panel.Open(IslandGeometry.SpotCorner(area.Work, area.Scale), IslandGeometry.SpotSource(area.Work, area.Scale), area);
         Hook();
     }
+
+    private Action? _more;
 
     /// <summary>A press on another display's bar brings the open panel to that display's spot.</summary>
     private void MoveToSpot()

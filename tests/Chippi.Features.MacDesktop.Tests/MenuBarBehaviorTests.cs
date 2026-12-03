@@ -454,15 +454,15 @@ public sealed class MenuBarOffscreenTests
         bar.LayOut(1920);
         var rest = bar.IslandAt!.Value;
         Assert.Equal(960, rest.Left + rest.Width / 2, 0);
-        Assert.Equal((BarIsland.Top, BarIsland.Tall), (rest.Top, rest.Height));
-        Assert.True(rest.Bottom <= 28, "never taller than the bar");
+        // The notch: flush with the top, as tall as the bar, and at least 120 wide with Chippi alone.
+        Assert.Equal((0.0, 28.0, BarIsland.Least), (rest.Top, rest.Height, rest.Width));
         Assert.Equal(BarInk.Light, bar.IslandInk);
         Assert.Equal((BarInk.Light, BarInk.Dark), bar.Inks);
 
         bar.SetIsland(Song, default);
         bar.LayOut(1920);
         var song = bar.IslandAt!.Value;
-        Assert.True(song.Width > rest.Width + 100, $"a song is {song.Width} wide, rest {rest.Width}");
+        Assert.True(song.Width > rest.Width + 40, $"a song is {song.Width} wide, rest {rest.Width}");
         Assert.Equal(960, song.Left + song.Width / 2, 0.5); // it only widens, about the same middle
         Assert.Equal(rest.Height, song.Height);
 
@@ -472,6 +472,72 @@ public sealed class MenuBarOffscreenTests
         bar.LayOut(1920);
         Assert.Null(bar.IslandAt);
     });
+
+    [Fact]
+    public void TheNotchIsBlackWithWhiteInkAndGrowsUnderAPointer() => OnBar((_, controller) =>
+    {
+        var bar = Bar(controller, InkStrip.Flat(0.95), "Paint", ["File"], StartItems, Status(laptop: false));
+        bar.SetIsland(Song, default);
+        bar.LayOut(1920);
+        var notch = bar.Notch!;
+        Assert.Equal(Colors.Black, ((SolidColorBrush)notch.Background).Color);
+        Assert.Equal(new CornerRadius(0, 0, 12, 12), notch.CornerRadius);
+        // White text on a light wallpaper too: the bar's ink doesn't reach the notch.
+        var line = Descendants(notch).OfType<TextBlock>().First();
+        Assert.Equal(Colors.White, ((SolidColorBrush)line.Foreground).Color);
+
+        notch.Grow(true);
+        Assert.True(notch.IsGrown);
+        Assert.NotNull(notch.Effect);
+        notch.Grow(false);
+        Assert.False(notch.IsGrown);
+        Assert.Null(notch.Effect);
+        Assert.Equal(TimeSpan.FromMilliseconds(120), BarIsland.HoverDelay);
+    });
+
+    [Fact]
+    public void AVolumeChangeWidensTheNotchForAMomentAndItShowsWhatItShowedAfter() => OnBar((_, controller) =>
+    {
+        var bar = Bar(controller, InkStrip.Flat(0.07), "Paint", ["File"], StartItems, Status(laptop: false));
+        bar.SetIsland(Song, default);
+        bar.LayOut(1920);
+        double song = bar.IslandAt!.Value.Width;
+        bar.SetIsland(Rest, default);
+        bar.LayOut(1920);
+        var notch = bar.Notch!;
+
+        notch.ShowHud(LucideIcons.Volume, 0.45, "Volume");
+        bar.LayOut(1920);
+        var hud = bar.IslandAt!.Value;
+        Assert.True(notch.ShowsHud);
+        Assert.True(hud.Width >= 240, $"the HUD is {hud.Width} wide");
+        Assert.Equal(960, hud.Left + hud.Width / 2, 0.5);
+        Assert.Equal("45%", Descendants(notch).OfType<TextBlock>().Single().Text);
+        Assert.Equal(TimeSpan.FromSeconds(1.5), BarIsland.HudTime);
+        // A song starting under the HUD shows once it goes.
+        bar.SetIsland(Song, default);
+        Assert.True(notch.ShowsHud);
+        if (Environment.GetEnvironmentVariable("CHIPPI_ISLAND_SHOTS") is { Length: > 0 } folder)
+        {
+            var root = bar.LayOut(1920);
+            var bitmap = new RenderTargetBitmap(1920, 52, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(root);
+            Save(new CroppedBitmap(bitmap, new Int32Rect(960 - 200, 0, 400, 52)), Path.Combine(folder, "notch-hud.png"));
+        }
+
+        notch.EndHud();
+        bar.LayOut(1920);
+        Assert.False(notch.ShowsHud);
+        Assert.Equal(song, bar.IslandAt!.Value.Width, 0.5);
+    });
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+    {
+        yield return root;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            foreach (var child in Descendants(VisualTreeHelper.GetChild(root, i)))
+                yield return child;
+    }
 
     [Fact]
     public void TheIconOfThePageShowingIsLitAndControlsForTheRest() => OnBar((_, controller) =>

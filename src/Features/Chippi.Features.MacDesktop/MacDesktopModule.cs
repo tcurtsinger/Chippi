@@ -157,6 +157,12 @@ public sealed class MacDesktopModule : IFeatureModule
     /// </summary>
     public bool KeepsPanel(System.Windows.Point physical) => _menuBar?.KeepsPanel(physical) == true;
 
+    /// <summary>The notch at rest on the main display's bar, in physical pixels; null when none shows.</summary>
+    public System.Windows.Rect? NotchOnScreen() => IslandActive ? _menuBar?.NotchOnScreen() : null;
+
+    /// <summary>The island's menu (the tray's), under the notch: the open notch's ⋯.</summary>
+    public void OpenIslandMenu() => _menuBar?.OpenIslandMenu();
+
     /// <summary>The display whose bar was just pressed for a page, once: 0 when the page was asked for another way.</summary>
     public nint TakeSpot() => _shell?.Pressed.Take(Environment.TickCount64) ?? 0;
 

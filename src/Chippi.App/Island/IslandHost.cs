@@ -448,7 +448,7 @@ public sealed class IslandHost : IDisposable
         if (docked != _docked)
         {
             _docked = docked;
-            _window.SetSpot(docked ? mac.TakeSpot : null, docked ? mac.KeepsPanel : null);
+            _window.SetSpot(docked ? mac.TakeSpot : null, docked ? mac.KeepsPanel : null, docked ? mac.NotchOnScreen : null, docked ? mac.OpenIslandMenu : null);
             UpdateShowing();
             _logger.LogInformation(docked ? "Island: in the menu bar" : "Island: the widget");
         }

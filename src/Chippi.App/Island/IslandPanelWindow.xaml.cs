@@ -35,9 +35,14 @@ public partial class IslandPanelWindow : Window
     public const string NowPlayingKey = "now-playing";
 
     private const double OpenRadius = 8; // the Windows 11 widget look
+    internal const double SpotRadius = 18; // the macOS shell's spot on a second display, black in both themes
+
+    /// <summary>The open panel's corners: the spot's 18 in the macOS shell, the widget's 8 otherwise.</summary>
+    private double Corner => AtSpot ? SpotRadius : OpenRadius;
     private const double ShadowRoom = 40; // beside the shape, for its shadow
     internal static readonly TimeSpan GrowTime = TimeSpan.FromMilliseconds(260);
     internal static readonly TimeSpan ShrinkTime = TimeSpan.FromMilliseconds(190);
+    internal static readonly TimeSpan NotchGrowTime = TimeSpan.FromMilliseconds(350); // the notch grows in place
     private static readonly TimeSpan PageTime = TimeSpan.FromMilliseconds(180);
     private const double PageSlide = 12; // a page comes in from the right, the home from the left
     // Reduced motion: nothing grows or slides; the panel and its pages fade in place this quickly.
@@ -81,6 +86,8 @@ public partial class IslandPanelWindow : Window
     private Rect _target; // where the shape is heading, likewise
     private double _pageScale = 1; // the authored page's DIPs to window DIPs on a small work area
     private Rect _drawn; // where it is drawn now
+    private Point _cardAt; // the card's top-left in the window: the shape's, or right of the notch's rail
+    private double _notchScale = 1; // the open notch's DIPs to window DIPs
     private Rect _from;
     private double _openPhase, _phaseFrom; // 0 is the widget, 1 the full panel; a reversal keeps its place
     private readonly SolidColorBrush _rim = new();
@@ -97,6 +104,9 @@ public partial class IslandPanelWindow : Window
     public IslandPanelWindow()
     {
         InitializeComponent();
+        Root.Children.Add(Notch);
+        Notch.PageAsked += key => ShowPage(key);
+        Notch.SettingsAsked += () => SettingsRequested?.Invoke(this, EventArgs.Empty);
         _audioTabs.SetResourceReference(StyleProperty, "IslandAudioTabsStyle");
         AutomationProperties.SetName(_audioTabs, "Audio view");
         _audioTabs.SelectionChanged += (_, _) =>
@@ -260,13 +270,106 @@ public partial class IslandPanelWindow : Window
         if (IsVisible)
             CloseIsland(immediate: true);
         AtSpot = spot;
+        if (!spot)
+            SetNotch(false); // back to the puck: its own panel, never the notch's
+        ApplySurface();
+    }
+
+    // ----- The macOS shell's notch (Shared/island-notch-brief.md) -----
+
+    /// <summary>The open notch's band and rail, over the black shape.</summary>
+    internal NotchChrome Notch { get; } = new() { Visibility = Visibility.Collapsed };
+
+    /// <summary>
+    /// Opens as the macOS shell's notch: one black shape that grows down from the notch at rest, flush with the display's
+    /// top, with the band and the rail around the page. Set while closed, before an open.
+    /// </summary>
+    internal bool AtNotch { get; private set; }
+
+    /// <summary>The pages the notch's rail lists when installed, in its order, after Controls and Now Playing.</summary>
+    private static readonly string[] RailOrder =
+    [
+        Chippi.Features.Clipboard.ClipboardFeatures.TileKey,
+        Chippi.Features.Shelf.ShelfModule.Id,
+        Chippi.Features.AgentUsage.AgentUsageModule.TileKey,
+        Chippi.Features.SystemMonitor.SystemMonitorModule.TileKey,
+        "scratchpad",
+    ];
+
+    /// <summary>Controls (the home), Now Playing, then the rail's pages that are installed.</summary>
+    internal static IReadOnlyList<NotchRailPage> RailPages(IReadOnlyList<IslandTileGroup> tiles) =>
+    [
+        new(null, Chippi.UI.Controls.LucideIcons.LayoutGrid, "Controls"),
+        new(NowPlayingKey, Chippi.UI.Controls.LucideIcons.Music, "Now Playing"),
+        .. RailOrder.Select(key => tiles.FirstOrDefault(t => t.Key == key)).OfType<IslandTileGroup>()
+            .Select(t => new NotchRailPage(t.Key, Chippi.UI.Controls.LucideIcons.Get(t.Parts[0].Spec.Icon), t.Parts[0].Spec.Name)),
+    ];
+
+    /// <summary>
+    /// In the notch the shape hugs its page: the page's own height at the authored width, never more than a full page. A
+    /// page that only stretches to fill (it asks for no height of its own) gets the full page.
+    /// </summary>
+    private double NotchPageHeight()
+    {
+        Card.Height = double.NaN;
+        Card.Measure(new Size(IslandPage.Width, double.PositiveInfinity));
+        double wants = Card.DesiredSize.Height;
+        return wants is > 0 and < IslandPage.Height ? Math.Ceiling(wants) : IslandPage.Height;
+    }
+
+    internal void SetNotch(bool notch)
+    {
+        if (notch == AtNotch)
+            return;
+        if (IsVisible)
+            CloseIsland(immediate: true);
+        AtNotch = notch;
+        Notch.Visibility = notch ? Visibility.Visible : Visibility.Collapsed;
+        ApplySurface();
+    }
+
+    private ResourceDictionary? _dark;
+
+    /// <summary>The surface is black, in both themes: the macOS shell's notch and its spot on a second display.</summary>
+    internal bool IsBlack => AtNotch || AtSpot;
+
+    /// <summary>
+    /// Black with no rim in the macOS shell, with the dark theme's island ink inside it so a page reads on the black in
+    /// the light theme too; the theme's widget surface for the puck.
+    /// </summary>
+    private void ApplySurface()
+    {
+        if (IsBlack)
+        {
+            ShapeFill.Background = ShapeShadow.Background = Brushes.Black;
+            ShapeFill.BorderThickness = new Thickness(0);
+            if (_dark is null)
+            {
+                _dark = new ResourceDictionary { Source = new Uri("pack://application:,,,/Chippi.UI;component/Themes/Dark.xaml") };
+                Resources.MergedDictionaries.Add(_dark);
+            }
+        }
+        else
+        {
+            ShapeFill.SetResourceReference(Border.BackgroundProperty, "IslandBrush");
+            ShapeShadow.SetResourceReference(Border.BackgroundProperty, "IslandBrush");
+            ShapeFill.BorderThickness = new Thickness(1);
+            if (_dark is not null)
+            {
+                Resources.MergedDictionaries.Remove(_dark);
+                _dark = null;
+            }
+        }
+        PointSharedKeys();
     }
 
     /// <summary>Raised when the panel opens or closes, or its page changes: the menu bar lights the page's icon.</summary>
     internal event Action? ShowingChanged;
 
     /// <summary>The page's place: the spot, or the puck's corner.</summary>
-    private Rect PanelFor(double height) => AtSpot
+    private Rect PanelFor(double height) => AtNotch
+        ? IslandGeometry.NotchPanelRect(_area.Monitor, _area.Scale, Math.Max(height * IslandGeometry.NotchContentWidth / IslandPage.Width, Notch.RailHeight))
+        : AtSpot
         ? IslandGeometry.SpotPanelRect(_area.Work, _area.Scale, height)
         : IslandGeometry.PanelRect(_puck, _area.Work, _area.Scale, height);
 
@@ -312,7 +415,7 @@ public partial class IslandPanelWindow : Window
     private void PointSharedKeys()
     {
         foreach (var (key, island) in SharedKeys)
-            Resources[key] = Application.Current?.TryFindResource(island);
+            Resources[key] = _dark is not null && _dark.Contains(island) ? _dark[island] : Application.Current?.TryFindResource(island);
         if (TryFindResource("IslandBorderBrush") is SolidColorBrush panel)
         {
             _widgetEdge = Colors.Transparent;
@@ -326,6 +429,7 @@ public partial class IslandPanelWindow : Window
     {
         ChippiPet.SetPetColor(this, color); // inherited by a feature page's Chippi (Keep awake's)
         _grid.Pet.PetColor = color;
+        Notch.PetColor = color;
         _nowPlaying?.SetPetColor(color);
     }
 
@@ -411,6 +515,7 @@ public partial class IslandPanelWindow : Window
                 part.StatusChanged -= OnStatusChanged;
         _groups = tiles;
         _tools = _layout.Tools(tiles);
+        Notch.SetPages(RailPages(tiles));
         foreach (var group in _groups)
             foreach (var part in group.Parts)
                 part.StatusChanged += OnStatusChanged;
@@ -1016,6 +1121,11 @@ public partial class IslandPanelWindow : Window
 
     private void FocusFirst()
     {
+        if (AtNotch && !TakesKeyboard(_page))
+        {
+            Notch.FocusRail(); // Tab goes on into the page
+            return;
+        }
         if (_page is null)
         {
             if (!_grid.FocusTile(_returnFocusKey))
@@ -1059,16 +1169,29 @@ public partial class IslandPanelWindow : Window
     /// </summary>
     private void Reshape(bool snap)
     {
-        Card.Height = _page is null ? _grid.HomeHeight : IslandPage.Height;
+        Card.Height = _page is null ? _grid.HomeHeight : AtNotch ? NotchPageHeight() : IslandPage.Height;
         _target = Local(PanelFor(Card.Height));
         double fit = _target.Width / IslandPage.Width;
+        _cardAt = _target.TopLeft;
+        if (AtNotch)
+        {
+            // The page sits right of the rail, under the band, scaled to the content's width (the pages at 420 come next).
+            _notchScale = _target.Width / IslandGeometry.NotchWidth;
+            var content = IslandGeometry.NotchContent(0);
+            fit = _notchScale * IslandGeometry.NotchContentWidth / IslandPage.Width;
+            _cardAt = new Point(_target.X + content.X * _notchScale, _target.Y + content.Y * _notchScale);
+            Canvas.SetLeft(Notch, _target.X);
+            Canvas.SetTop(Notch, _target.Y);
+            Notch.RenderTransform = _notchScale == 1 ? Transform.Identity : new ScaleTransform(_notchScale, _notchScale);
+            Notch.Light(_page);
+        }
         if (fit != _pageScale)
         {
             _pageScale = fit;
             Card.RenderTransform = fit == 1 ? Transform.Identity : new ScaleTransform(fit, fit);
         }
-        Canvas.SetLeft(Card, _target.X);
-        Canvas.SetTop(Card, _target.Y);
+        Canvas.SetLeft(Card, _cardAt.X);
+        Canvas.SetTop(Card, _cardAt.Y);
         // The home's Chippi sits on the puck's side of the footer. On a bottom corner that's where the puck's own Chippi is,
         // unless the work area's edge pushed the panel off the puck's corner.
         var puck = Local(_puck);
@@ -1077,11 +1200,11 @@ public partial class IslandPanelWindow : Window
         _grid.SetPetSide(right);
         var pet = new Point(right ? _target.Right - IslandGrid.FooterPet : _target.X + IslandGrid.FooterPet, _target.Bottom - IslandGrid.FooterPet);
         // The seamless handoff needs the same size as well as the same center. A fitted footer fades in.
-        _petAtPuck = _pageScale == 1 && (pet - puckCenter).Length < 1;
+        _petAtPuck = !AtNotch && _pageScale == 1 && (pet - puckCenter).Length < 1;
         if (snap && _morph != Morph.Close)
         {
             _drawn = _target;
-            _radius = OpenRadius * _pageScale;
+            _radius = Corner * _pageScale;
             Draw();
         }
     }
@@ -1141,8 +1264,9 @@ public partial class IslandPanelWindow : Window
 
     private void Step()
     {
-        var time = _reduced ? ReducedFadeTime : _morph switch { Morph.Close => ShrinkTime, Morph.Page => PageTime, _ => GrowTime };
-        double t = Math.Min(1, _elapsed / time);
+        var time = _reduced ? ReducedFadeTime : _morph switch { Morph.Close => ShrinkTime, Morph.Page => PageTime, _ => AtNotch ? NotchGrowTime : GrowTime };
+        // In the notch, reduced motion swaps at once: no fade, as the approved design says.
+        double t = _reduced && AtNotch ? 1 : Math.Min(1, _elapsed / time);
         if (_morph == Morph.Page)
         {
             if (_drawn != _target)
@@ -1172,7 +1296,7 @@ public partial class IslandPanelWindow : Window
             Lerp(_from.Width, to.Width, x), Lerp(_from.Height, to.Height, y));
         // The round ends stretch with the small shape before resolving into the panel's normal corners.
         double softEnd = Math.Min(36, Math.Min(_drawn.Height, _drawn.Width) / 2);
-        _radius = _reduced ? OpenRadius * _pageScale : Lerp(softEnd, OpenRadius * _pageScale, SmoothStep((_openPhase - 0.16) / 0.74));
+        _radius = _reduced ? Corner * _pageScale : Lerp(softEnd, Corner * _pageScale, SmoothStep((_openPhase - 0.16) / 0.74));
         Root.Opacity = _reduced ? _openPhase : 1;
         double startInk = Ink(_phaseFrom);
         double inkTravel = startInk == end ? Travel(_phaseFrom, _openPhase, end) : Travel(startInk, Ink(_openPhase), end);
@@ -1224,7 +1348,7 @@ public partial class IslandPanelWindow : Window
         StopFrames();
         _openPhase = 0;
         _grid.Pet.Opacity = 1;
-        _radius = OpenRadius;
+        _radius = Corner;
         ShapeShadow.Opacity = 1;
         Hide();
         // Hide stops WPF's render target before the final close frame is presented. Do not reuse its old pixels.
@@ -1247,12 +1371,26 @@ public partial class IslandPanelWindow : Window
         Canvas.SetTop(Shape, _drawn.Y);
         Shape.Width = Math.Max(0, _drawn.Width);
         Shape.Height = Math.Max(0, _drawn.Height);
-        ShapeShadow.CornerRadius = ShapeFill.CornerRadius = new CornerRadius(_radius);
         // Mid-morph the content already sits at its final place; only what's inside the shape shows.
         // The clip belongs to the card, before its transform into the shape's coordinate system.
-        var inside = new Rect((_drawn.X - _target.X) / _pageScale, (_drawn.Y - _target.Y) / _pageScale,
+        var inside = new Rect((_drawn.X - _cardAt.X) / _pageScale, (_drawn.Y - _cardAt.Y) / _pageScale,
             _drawn.Width / _pageScale, _drawn.Height / _pageScale);
-        Card.Clip = new RectangleGeometry(inside, _radius / _pageScale, _radius / _pageScale);
+        if (AtNotch)
+        {
+            // Square at the top, flush with the display's; the notch's 12 corners grow into the open notch's 20.
+            double bottom = Lerp(12, 20, SmoothStep(_openPhase)) * _notchScale;
+            ShapeShadow.CornerRadius = ShapeFill.CornerRadius = new CornerRadius(0, 0, bottom, bottom);
+            Card.Clip = new RectangleGeometry(inside);
+            Notch.Clip = new RectangleGeometry(new Rect((_drawn.X - _target.X) / _notchScale, (_drawn.Y - _target.Y) / _notchScale,
+                _drawn.Width / _notchScale, _drawn.Height / _notchScale));
+            Notch.Opacity = _morph == Morph.Page ? 1 : Card.Opacity;
+            Notch.IsHitTestVisible = IsOpen && _openPhase >= 1 && Card.Opacity >= 1;
+        }
+        else
+        {
+            ShapeShadow.CornerRadius = ShapeFill.CornerRadius = new CornerRadius(_radius);
+            Card.Clip = new RectangleGeometry(inside, _radius / _pageScale, _radius / _pageScale);
+        }
         // The reveal can finish before the moving edge. Accept a press only on the settled page.
         Card.IsHitTestVisible = IsOpen && _openPhase >= 1 && Card.Opacity >= 1;
     }
