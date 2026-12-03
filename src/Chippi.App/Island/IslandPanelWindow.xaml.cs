@@ -1077,6 +1077,11 @@ public partial class IslandPanelWindow : Window
 
     private void FocusFirst()
     {
+        if (AtNotch && !TakesKeyboard(_page))
+        {
+            Notch.FocusRail(); // Tab goes on into the page
+            return;
+        }
         if (_page is null)
         {
             if (!_grid.FocusTile(_returnFocusKey))

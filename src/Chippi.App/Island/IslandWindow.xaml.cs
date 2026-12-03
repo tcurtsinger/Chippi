@@ -955,6 +955,9 @@ public partial class IslandWindow : Window
             ShowPage(key);
         else
             OpenIsland();
+        // A press on the notch earns the foreground: the rail takes the keyboard, so Up, Down, Enter and Esc work.
+        if (_panel.IsOpen && _panel.AtNotch)
+            _panel.TakeKeyboard();
     }
 
     /// <summary>
