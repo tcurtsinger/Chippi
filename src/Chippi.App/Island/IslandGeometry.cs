@@ -143,6 +143,14 @@ public static class IslandGeometry
         return new Rect(new Point(Math.Round(monitor.Left + (monitor.Width - size.Width) / 2), monitor.Top), size);
     }
 
+    /// <summary>
+    /// Whether a press at <paramref name="physical"/> closes the open notch: a left press on the notch at rest, which the open
+    /// notch covers, as a press there opened it. Not while Peek holds it. <paramref name="notch"/> is the notch at rest, in
+    /// physical pixels, or null when none shows.
+    /// </summary>
+    public static bool PressClosesNotch(Point physical, bool left, bool peeking, bool atNotch, Rect? notch) =>
+        left && !peeking && atNotch && notch is { } rest && rest.Contains(physical);
+
     /// <summary>Where a page's content sits in the open notch, in DIPs from its top-left: right of the rail, under the band.</summary>
     public static Rect NotchContent(double contentHeight) =>
         new(NotchBody.Left + NotchRail + NotchRailGap, NotchBand + NotchBody.Top, NotchContentWidth, contentHeight);

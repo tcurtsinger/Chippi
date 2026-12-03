@@ -713,6 +713,12 @@ public partial class IslandWindow : Window
             _pageToggle.Forget();
             return;
         }
+        // The open notch covers the notch at rest: a second press there closes it, as a press on the notch at rest opened it.
+        if (IslandGeometry.PressClosesNotch(physical, left, _peeking, _panel.AtNotch, _panel.AtNotch ? _notch?.Invoke() : null))
+        {
+            Dispatcher.BeginInvoke(() => CloseIsland());
+            return;
+        }
         if (_peeking || _panel.Covers(physical) || (IsVisible && CoversWidget(physical)) || (left && _keepsPanel?.Invoke(physical) == true)
             || (_panel.AtNotch && _panel.Notch.Pinned)
             || Menu.IsOpen || Mouse.Captured is not null)

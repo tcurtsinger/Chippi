@@ -36,6 +36,20 @@ public sealed class NotchGeometryTests
     }
 
     [Fact]
+    public void ASecondPressOnTheNotchClosesIt()
+    {
+        var notch = new Rect(900, 0, 120, 28); // at rest, under the open notch
+        Assert.True(IslandGeometry.PressClosesNotch(new Point(960, 10), left: true, peeking: false, atNotch: true, notch));
+        // Elsewhere on the open notch (the rail, a page) the press is the page's.
+        Assert.False(IslandGeometry.PressClosesNotch(new Point(780, 120), left: true, peeking: false, atNotch: true, notch));
+        Assert.False(IslandGeometry.PressClosesNotch(new Point(960, 10), left: false, peeking: false, atNotch: true, notch));
+        Assert.False(IslandGeometry.PressClosesNotch(new Point(960, 10), left: true, peeking: true, atNotch: true, notch));
+        // The spot on a second display, or no notch showing.
+        Assert.False(IslandGeometry.PressClosesNotch(new Point(960, 10), left: true, peeking: false, atNotch: false, notch));
+        Assert.False(IslandGeometry.PressClosesNotch(new Point(960, 10), left: true, peeking: false, atNotch: true, null));
+    }
+
+    [Fact]
     public void APageSitsRightOfTheRailUnderTheBand()
     {
         var content = IslandGeometry.NotchContent(256);
