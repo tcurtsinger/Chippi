@@ -292,6 +292,8 @@ public partial class App : Application
             await routing.UseAsync(Chippi.Audio.AudioFlow.Render, id);
             return true;
         };
+        // Finder: the macOS shell's file browser (Shared/finder-brief.md). Its dock tile and bar item show while it runs.
+        shell.Registry.Register(new Chippi.Features.Finder.FinderModule());
 
 
         var windowLayouts = new Chippi.Features.WindowLayouts.WindowLayoutsModule(SnapDisplaySource.Connected);

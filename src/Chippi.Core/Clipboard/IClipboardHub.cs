@@ -148,6 +148,12 @@ public sealed record ClipContent
 
     public static ClipContent FromText(string text) => new() { Text = text };
 
+    /// <summary>
+    /// The files were cut: written with "Preferred DropEffect" set to move, as Explorer's Cut does, so a paste moves them.
+    /// Reported only by <see cref="IClipboardHub.ReadAsync"/>; a copy a listener gets never carries it.
+    /// </summary>
+    public bool Cut { get; init; }
+
     public static ClipContent FromFiles(IReadOnlyList<string> files) => new() { Files = files };
 
     public static ClipContent FromImage(ClipImage image) => new() { Image = image };
@@ -163,7 +169,14 @@ public sealed record ClipContent
 public sealed record ClipCopy(uint Sequence, DateTimeOffset At, ClipContent? Content, ClipPrivacy Privacy, ClipLimit Limit = ClipLimit.None);
 
 /// <summary>An on-demand read: <see cref="Content"/> is set only when <see cref="Status"/> is Ok.</summary>
-public sealed record ClipRead(ClipStatus Status, ClipContent? Content = null, ClipPrivacy Privacy = ClipPrivacy.None, ClipLimit Limit = ClipLimit.None);
+public sealed record ClipRead(ClipStatus Status, ClipContent? Content = null, ClipPrivacy Privacy = ClipPrivacy.None, ClipLimit Limit = ClipLimit.None)
+{
+    /// <summary>
+    /// The clipboard's sequence number for the copy <see cref="IClipboardHub.ReadAsync"/> read (0 elsewhere): pass it to
+    /// <see cref="IClipboardHub.WriteIfCurrentAsync"/> to change that copy only (a cut once its files have moved).
+    /// </summary>
+    public uint Sequence { get; init; }
+}
 
 /// <summary>A window to paste into, remembered before the island takes the keyboard.</summary>
 public sealed record PasteTarget(nint Window, uint ProcessId);

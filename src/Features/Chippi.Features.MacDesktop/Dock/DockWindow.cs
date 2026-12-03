@@ -358,6 +358,8 @@ internal sealed class DockWindow : Window
         {
             ("start", () => DockTile.Start(this), _ => { }),
         };
+        if (Controller.Finder is { } finder)
+            wanted.Add((DockFinder.Key, () => DockTile.Finder(this, finder), tile => tile.Update(finder)));
         foreach (var app in apps)
             wanted.Add((app.Key, () => DockTile.ForApp(this, app), tile => tile.Update(app)));
         wanted.Add(("|", () => DockTile.Divider(), _ => { }));
@@ -723,8 +725,8 @@ internal sealed class DockWindow : Window
         var at = e.GetPosition(_root);
         if (!_dragging && (at - _pressAt).Length < 4)
             return;
-        if (tile.App is null)
-            return; // Start, Downloads and the Recycle Bin stay put
+        if (tile.App is null || tile.Key == DockFinder.Key)
+            return; // Start, Finder, Downloads and the Recycle Bin stay put
         if (!_dragging)
         {
             // The icons settle at rest for the drag, so the gaps it opens are one slot wide. The pressed icon has just
@@ -772,7 +774,7 @@ internal sealed class DockWindow : Window
     }
 
     /// <summary>The apps' tiles in the row's order: every tile between Start and the divider.</summary>
-    private List<DockTile> AppTiles() => _tiles.Where(t => t.App is not null).ToList();
+    private List<DockTile> AppTiles() => _tiles.Where(t => t.App is not null && t.Key != DockFinder.Key).ToList();
 
     /// <summary>The middle of the tile's own place in the row, along the shelf: where it rests, not where a drag has shifted it.</summary>
     private double RestCenter(DockTile tile)

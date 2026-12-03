@@ -17,6 +17,14 @@ public sealed class MenuBarItemKeysTests
     private static string? Feature(string id) => BarItems.Find(id)!.Feature;
 
     [Fact]
+    public void The_dock_and_the_bar_open_finder_by_its_own_keys()
+    {
+        Assert.Equal(Chippi.Features.Finder.FinderModule.Id, Chippi.Features.MacDesktop.Dock.DockFinder.Feature);
+        Assert.Equal(Chippi.Features.Finder.FinderModule.NewWindowCommand, Chippi.Features.MacDesktop.Dock.DockFinder.NewWindow);
+        Assert.Equal(Chippi.Features.Finder.FinderModule.AppId, Chippi.Features.MacDesktop.Dock.DockFinder.AppId);
+    }
+
+    [Fact]
     public void Each_item_names_its_features_own_command_or_page()
     {
         Assert.Equal(Chippi.Features.CommandBar.CommandBarModule.OpenCommand, BarItems.SearchCommand);

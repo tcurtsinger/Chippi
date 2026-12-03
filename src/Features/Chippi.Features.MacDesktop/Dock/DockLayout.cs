@@ -407,3 +407,25 @@ public static class DockApps
         }
     }
 }
+
+/// <summary>
+/// The dock's Finder tile, while the Finder feature runs: first after Start, holding Finder's windows (they carry
+/// <see cref="AppId"/>), so they never show as a "Chippi" app. It isn't a pin: it can't be dragged, kept or removed.
+/// </summary>
+public static class DockFinder
+{
+    public const string Feature = "finder", Key = "finder", Launch = "chippi:finder", AppId = "Chippi.Finder";
+
+    /// <summary>The command that opens a new Finder window (Finder's <c>FinderModule.NewWindowCommand</c>).</summary>
+    public const string NewWindow = "finder/new";
+
+    /// <summary>Finder's windows, as its tile, and every other window for the app tiles.</summary>
+    public static (DockApp Finder, IReadOnlyList<ListedWindow> Others) Split(IReadOnlyList<ListedWindow> windows, Func<ListedWindow, string?> appIdOf)
+    {
+        var finder = new List<ListedWindow>();
+        var rest = new List<ListedWindow>();
+        foreach (var window in windows)
+            (string.Equals(appIdOf(window), AppId, StringComparison.OrdinalIgnoreCase) ? finder : rest).Add(window);
+        return (new DockApp(Key, Launch, Launch, "Finder", false, finder), rest);
+    }
+}
