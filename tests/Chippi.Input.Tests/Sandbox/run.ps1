@@ -33,8 +33,9 @@ $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\..')).Path
 # The Sandbox's window comes to the front: never over a game or a call.
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'build\fullscreen-check.ps1')
 if ($LASTEXITCODE -ne 0) { throw 'A fullscreen app or Zoom is in front. Run this later.' }
-if (Get-Process -Name WindowsSandbox, WindowsSandboxClient, WindowsSandboxRemoteSession -ErrorAction SilentlyContinue) {
-    throw 'Windows Sandbox is already running, and only one can. Wait for it to close.'
+$running = wsb list --raw | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or @($running.WindowsSandboxEnvironments).Count -gt 0) {
+    throw 'Windows Sandbox is already running, or its state could not be read. Wait for it to close.'
 }
 
 if (($Checks | ForEach-Object { $_ -split ',' }) -contains 'scrolling' -and $TimeoutMinutes -lt 25) { $TimeoutMinutes = 25 }
@@ -43,43 +44,49 @@ $Out = (Resolve-Path -LiteralPath $Out).Path
 Get-ChildItem -LiteralPath $Out -Force | Remove-Item -Recurse -Force
 Set-Content -LiteralPath (Join-Path $Out 'checks.txt') -Value (($Checks | ForEach-Object { $_ -split ',' }) -join ',') -Encoding ASCII
 
-$wsb = Join-Path ([IO.Path]::GetTempPath()) ("chippi-input-" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.wsb')
-@"
+$escape = { param($value) [Security.SecurityElement]::Escape($value) }
+# vGPU off: the guest renders in software. Shutting a Sandbox down that shares the host's GPU hung the owner's PC twice
+# (2026-12-03, no bugcheck or dump), so no config here lends it the GPU.
+$config = @"
 <Configuration>
+  <vGPU>Disable</vGPU>
   <Networking>Disable</Networking>
   <ClipboardRedirection>Disable</ClipboardRedirection>
   <AudioInput>Disable</AudioInput>
   <VideoInput>Disable</VideoInput>
   <PrinterRedirection>Disable</PrinterRedirection>
   <MappedFolders>
-    <MappedFolder><HostFolder>$App</HostFolder><SandboxFolder>C:\chippi</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
-    <MappedFolder><HostFolder>$PSScriptRoot</HostFolder><SandboxFolder>C:\probe</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
-    <MappedFolder><HostFolder>$Out</HostFolder><SandboxFolder>C:\results</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>$(& $escape $App)</HostFolder><SandboxFolder>C:\chippi</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>$(& $escape $PSScriptRoot)</HostFolder><SandboxFolder>C:\probe</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>$(& $escape $Out)</HostFolder><SandboxFolder>C:\results</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>
   </MappedFolders>
   <LogonCommand><Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\probe\probe.ps1</Command></LogonCommand>
 </Configuration>
-"@ | Set-Content -LiteralPath $wsb -Encoding UTF8
+"@
 
+# The host starts and stops the Sandbox by its own id with wsb: the guest never shuts itself down, and no Sandbox process
+# is ever killed, since an abrupt end is what hung the host.
+$sandboxId = [Guid]::NewGuid().ToString()
+Set-Content -LiteralPath (Join-Path $Out 'sandbox-id.txt') -Value $sandboxId -Encoding ASCII
 $started = Get-Date
-Start-Process -FilePath 'WindowsSandbox.exe' -ArgumentList "`"$wsb`""
-$done = Join-Path $Out 'done.txt'
-while (-not (Test-Path -LiteralPath $done)) {
-    if ((Get-Date) - $started -gt [TimeSpan]::FromMinutes($TimeoutMinutes)) {
-        Get-Process -Name WindowsSandbox, WindowsSandboxClient, WindowsSandboxRemoteSession -ErrorAction SilentlyContinue | Stop-Process -Force
-        throw "No result after $TimeoutMinutes minutes; see $Out\probe.log"
+try {
+    wsb start --id $sandboxId --config $config
+    if ($LASTEXITCODE -ne 0) { throw 'Sandbox start failed.' }
+    # The probe drives real windows, so the session is shown: connect opens its window.
+    Start-Process -FilePath wsb.exe -ArgumentList "connect --id $sandboxId"
+    $done = Join-Path $Out 'done.txt'
+    while (-not (Test-Path -LiteralPath $done)) {
+        if ((Get-Date) - $started -gt [TimeSpan]::FromMinutes($TimeoutMinutes)) { throw "No result after $TimeoutMinutes minutes; see $Out\probe.log" }
+        Start-Sleep -Seconds 5
     }
+    # Let the guest finish writing its results before it's stopped.
     Start-Sleep -Seconds 5
 }
-# The probe shuts the Sandbox down itself; make sure it's gone.
-$closing = Get-Date
-while (Get-Process -Name WindowsSandbox, WindowsSandboxClient, WindowsSandboxRemoteSession -ErrorAction SilentlyContinue) {
-    if ((Get-Date) - $closing -gt [TimeSpan]::FromSeconds(60)) {
-        Get-Process -Name WindowsSandbox, WindowsSandboxClient, WindowsSandboxRemoteSession -ErrorAction SilentlyContinue | Stop-Process -Force
-        break
-    }
-    Start-Sleep -Seconds 2
+finally {
+    # Stop only the id this run made, also after a failure.
+    wsb stop --id $sandboxId
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Sandbox stop failed for $sandboxId; run: wsb stop --id $sandboxId" }
 }
-Remove-Item -LiteralPath $wsb -Force
 $reportPath = Join-Path $Out 'results.json'
 Get-Content -LiteralPath $reportPath
 if (($Checks | ForEach-Object { $_ -split ',' }) -contains 'arrangements') {

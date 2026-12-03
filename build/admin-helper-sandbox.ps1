@@ -19,8 +19,11 @@ if ($AppUpdates -and $Tools) { throw 'Pass -AppUpdates or -Tools, not both.' }
 $guestArguments=if ($AppUpdates) { ' -AppUpdates' } elseif ($Tools) { ' -Tools' } else { '' }
 # The tools check installs nothing, so its guest has no network.
 $networking=if ($Tools) { 'Disable' } else { 'Enable' }
+# vGPU off: the guest renders in software. Shutting a Sandbox down that shares the host's GPU hung the owner's PC twice
+# (2026-12-03), so no config here lends it the GPU. The host stops it with wsb stop below; the guest never shuts down.
 @"
 <Configuration>
+  <vGPU>Disable</vGPU>
   <Networking>$networking</Networking><ClipboardRedirection>Disable</ClipboardRedirection>
   <AudioInput>Disable</AudioInput><VideoInput>Disable</VideoInput><PrinterRedirection>Disable</PrinterRedirection>
   <MappedFolders>
