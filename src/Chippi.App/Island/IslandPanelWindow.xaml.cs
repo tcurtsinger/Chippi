@@ -72,6 +72,8 @@ public partial class IslandPanelWindow : Window
     private IReadOnlyList<IslandActivity> _activities = [];
     private IMediaSessions? _media;
     private NowPlayingView? _nowPlaying;
+    private NotchControls? _controls; // the open notch's home
+    private NotchNowPlaying? _notchPlaying; // Now Playing in the open notch
     private string? _page; // null is the grid
     private string? _returnFocusKey; // the gallery destination to focus when returning from a page
     private string? _lastPage;
@@ -306,13 +308,13 @@ public partial class IslandPanelWindow : Window
     ];
 
     /// <summary>
-    /// In the notch the shape hugs its page: the page's own height at the authored width, never more than a full page. A
+    /// In the notch the shape hugs its page: the page's own height at the notch's 366, never more than a full page. A
     /// page that only stretches to fill (it asks for no height of its own) gets the full page.
     /// </summary>
     private double NotchPageHeight()
     {
         Card.Height = double.NaN;
-        Card.Measure(new Size(IslandPage.Width, double.PositiveInfinity));
+        Card.Measure(new Size(Card.Width, double.PositiveInfinity));
         double wants = Card.DesiredSize.Height;
         return wants is > 0 and < IslandPage.Height ? Math.Ceiling(wants) : IslandPage.Height;
     }
@@ -325,6 +327,11 @@ public partial class IslandPanelWindow : Window
             CloseIsland(immediate: true);
         AtNotch = notch;
         Notch.Visibility = notch ? Visibility.Visible : Visibility.Collapsed;
+        // In the notch a page is laid out at 366, edge to edge right of the rail; on the puck at 520 with its 12 padding.
+        Card.Width = notch ? IslandGeometry.NotchContentWidth : IslandPage.Width;
+        Card.Padding = new Thickness(notch ? 0 : 12);
+        if (Page.Content is not null)
+            Attach(_page);
         ApplySurface();
     }
 
@@ -368,7 +375,7 @@ public partial class IslandPanelWindow : Window
 
     /// <summary>The page's place: the spot, or the puck's corner.</summary>
     private Rect PanelFor(double height) => AtNotch
-        ? IslandGeometry.NotchPanelRect(_area.Monitor, _area.Scale, Math.Max(height * IslandGeometry.NotchContentWidth / IslandPage.Width, Notch.RailHeight))
+        ? IslandGeometry.NotchPanelRect(_area.Monitor, _area.Scale, Math.Max(height, Notch.RailHeight))
         : AtSpot
         ? IslandGeometry.SpotPanelRect(_area.Work, _area.Scale, height)
         : IslandGeometry.PanelRect(_puck, _area.Work, _area.Scale, height);
@@ -431,6 +438,8 @@ public partial class IslandPanelWindow : Window
         _grid.Pet.PetColor = color;
         Notch.PetColor = color;
         _nowPlaying?.SetPetColor(color);
+        _controls?.SetPetColor(color);
+        _notchPlaying?.SetPetColor(color);
     }
 
     /// <summary>Now Playing's media sessions.</summary>
@@ -442,6 +451,8 @@ public partial class IslandPanelWindow : Window
         _media.Changed += OnMediaChanged;
         _grid.SetMedia(media);
         _nowPlaying = null;
+        _notchPlaying = null;
+        _controls = null;
         RefreshGrid();
     }
 
@@ -729,14 +740,23 @@ public partial class IslandPanelWindow : Window
         PageBody = null;
         if (key is null)
         {
-            Page.Content = _grid;
+            Page.Content = AtNotch ? Controls() : _grid;
             MarkOnScreen();
             return;
         }
         // The header docks on top; the sections fill the 496 × 304 body below it.
         var page = new DockPanel { LastChildFill = true };
         _attached.Add(page);
-        if (key == NowPlayingKey && _media is not null)
+        if (key == NowPlayingKey && _media is not null && AtNotch)
+        {
+            if (_notchPlaying is null)
+            {
+                _notchPlaying = new NotchNowPlaying(_media, NotchNowPlaying.Kind.Page);
+                _notchPlaying.SetPetColor(_grid.Pet.PetColor);
+            }
+            page.Children.Add(_notchPlaying); // the band names it and the rail is its way back
+        }
+        else if (key == NowPlayingKey && _media is not null)
         {
             if (_nowPlaying is null)
             {
@@ -750,16 +770,28 @@ public partial class IslandPanelWindow : Window
             // Construct sections first: a module may expose its header and focus through its view.
             foreach (var part in Group(key)?.Parts ?? []) _ = View(part);
             var factory = Group(key)?.Parts.Select(p => p.Spec.CreateHeader).FirstOrDefault(f => f is not null);
-            var header = IslandTool.IsAudioPage(key) ? AudioHeader(key) : factory?.Invoke() as FrameworkElement ?? PageHeader(key);
+            // In the notch the band names the page and the rail is the way back: a page keeps only a header of its own
+            // (Audio's tabs, the Command bar's field), without Back.
+            var header = IslandTool.IsAudioPage(key) ? AudioHeader(key) : factory?.Invoke() as FrameworkElement ?? (AtNotch ? null : PageHeader(key));
+            if (header is null)
+            {
+                page.Children.Add(Body(Group(key)?.Parts ?? [], devices: key == SoundTile.Key));
+                Page.Content = page;
+                RefreshPageStatus();
+                MarkOnScreen();
+                return;
+            }
             header.Margin = new Thickness(0);
             header.VerticalAlignment = VerticalAlignment.Center;
             // Every header gets the same 24 row and the 8 gap below it, so every body is 496 × 304; a page that asks for a
             // taller row (the Command bar's 32 field) gets it, and its body is that much shorter.
-            var back = BackButton(Back);
-            DockPanel.SetDock(back, Dock.Left);
+            var back = AtNotch ? null : BackButton(Back);
             double height = IslandTool.IsAudioPage(key) && (IslandTool.AudioPages.Count(Exists) > 1 || key == "sound.board") ? 32
                 : Group(key)?.Parts.Max(p => p.Spec.HeaderHeight) is > 0 and var taller ? taller : IslandPage.HeaderHeight;
-            var row = new DockPanel { Height = height, Margin = new Thickness(0, 0, 0, IslandPage.Gap), LastChildFill = true, Children = { back, header } };
+            var row = new DockPanel { Height = height, Margin = new Thickness(0, 0, 0, IslandPage.Gap), LastChildFill = true };
+            if (back is not null)
+                row.Children.Add(back);
+            row.Children.Add(header);
             DockPanel.SetDock(row, Dock.Top);
             _attached.Add(row);
             page.Children.Add(row);
@@ -1016,11 +1048,52 @@ public partial class IslandPanelWindow : Window
         var volumeGroup = _groups.FirstOrDefault(g => g.Volume is not null);
         Read($"{volumeGroup?.Key} volume", () => { _grid.SetVolume(volumeGroup?.Volume, volumeGroup?.Key); return true; }, false);
         _shownTiles = [.. tiles.Select(t => t.Key)];
+        RefreshControls();
         RefreshPageStatus();
         MarkOnScreen();
-        if (IsOpen && IsVisible && _page is null && previousHeight != _grid.HomeHeight)
+        if (IsOpen && IsVisible && _page is null && (AtNotch || previousHeight != _grid.HomeHeight))
             Reshape(snap: _frame is null);
     }
+
+    /// <summary>The open notch's home, built when it first shows.</summary>
+    private NotchControls Controls()
+    {
+        if (_controls is null)
+        {
+            _controls = new NotchControls(_media);
+            _controls.SetPetColor(_grid.Pet.PetColor);
+            RefreshControls();
+        }
+        return _controls;
+    }
+
+    /// <summary>Controls' sliders and switches, read now: Sound, Display, Keep awake and Microphone, where installed.</summary>
+    private void RefreshControls()
+    {
+        if (_controls is null)
+            return;
+        var sound = _groups.Select(g => g.Volume).FirstOrDefault(v => v is not null);
+        var display = _groups.Select(g => g.Brightness).FirstOrDefault(v => v is not null);
+        _controls.SetLevels(sound, display);
+        _controls.SetSwitches(NotchSwitches(_groups, (what, read) => Read(what, read, false)));
+    }
+
+    /// <summary>Keep awake and Microphone, from the installed tiles' switches. Microphone is on while it isn't muted.</summary>
+    internal static IReadOnlyList<NotchSwitch> NotchSwitches(IReadOnlyList<IslandTileGroup> groups, Func<string, Func<bool>, bool> read)
+    {
+        var switches = new List<NotchSwitch>();
+        if (groups.FirstOrDefault(g => g.Key == KeepAwakeKey)?.Toggle is { } awake)
+            switches.Add(new(KeepAwakeKey, "Keep awake", LucideIcons.Coffee, read("keep-awake state", awake.IsOn), awake.Toggle));
+        var mic = groups.SelectMany(g => g.Parts).Select(p => p.Spec.Toggle).FirstOrDefault(t => t?.Name == "Microphone");
+        if (mic is not null)
+        {
+            bool muted = read("microphone state", mic.IsOn);
+            switches.Add(new("microphone", "Microphone", muted ? LucideIcons.MicOff : LucideIcons.Mic, !muted, mic.Toggle));
+        }
+        return switches;
+    }
+
+    private const string KeepAwakeKey = "keep-awake";
 
     /// <summary>
     /// A feature's state for the home (<paramref name="what"/>, such as "keep-awake status"), read so that one that throws
@@ -1169,16 +1242,16 @@ public partial class IslandPanelWindow : Window
     /// </summary>
     private void Reshape(bool snap)
     {
-        Card.Height = _page is null ? _grid.HomeHeight : AtNotch ? NotchPageHeight() : IslandPage.Height;
+        Card.Height = AtNotch ? NotchPageHeight() : _page is null ? _grid.HomeHeight : IslandPage.Height;
         _target = Local(PanelFor(Card.Height));
         double fit = _target.Width / IslandPage.Width;
         _cardAt = _target.TopLeft;
         if (AtNotch)
         {
-            // The page sits right of the rail, under the band, scaled to the content's width (the pages at 420 come next).
+            // The page sits right of the rail, under the band, laid out at its own 366 and scaled only with the notch.
             _notchScale = _target.Width / IslandGeometry.NotchWidth;
             var content = IslandGeometry.NotchContent(0);
-            fit = _notchScale * IslandGeometry.NotchContentWidth / IslandPage.Width;
+            fit = _notchScale;
             _cardAt = new Point(_target.X + content.X * _notchScale, _target.Y + content.Y * _notchScale);
             Canvas.SetLeft(Notch, _target.X);
             Canvas.SetTop(Notch, _target.Y);

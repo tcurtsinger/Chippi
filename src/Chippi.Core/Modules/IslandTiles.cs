@@ -64,6 +64,9 @@ public sealed record IslandTileSpec(string Key, string Name, string Icon, int Or
     /// <summary>The home's volume slider; null for every tile but the one that owns the system volume.</summary>
     public IslandTileVolume? Volume { get; init; }
 
+    /// <summary>The macOS shell's Controls home's Display slider: every display's brightness, as Displays' All slider moves it; null for every other tile.</summary>
+    public IslandTileVolume? Brightness { get; init; }
+
     /// <summary>On a shared tile, the status of the module with the highest priority that set one shows ("Mic muted" over the output).</summary>
     public int StatusPriority { get; init; }
 
@@ -229,6 +232,9 @@ public sealed record IslandTileGroup(string Key, IReadOnlyList<IslandTileContrib
 
     /// <summary>The first part's volume slider, or null.</summary>
     public IslandTileVolume? Volume => Parts.Select(p => p.Spec.Volume).FirstOrDefault(v => v is not null);
+
+    /// <summary>The first part's brightness slider, or null.</summary>
+    public IslandTileVolume? Brightness => Parts.Select(p => p.Spec.Brightness).FirstOrDefault(v => v is not null);
 
     public bool StatusOnPage => Parts.Any(p => p.Spec.StatusOnPage);
 

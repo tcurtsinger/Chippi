@@ -82,7 +82,16 @@ public sealed partial class DisplaysModule : IFeatureModule, IDisplaysPageModel
         }
         context.Ui.SetSettingsPage(_ => new DisplaysSettingsPage(this));
         context.Ui.AddIslandTile(new IslandTileSpec(Id, "Displays", nameof(LucideIcons.Sun), Order: 65, SectionOrder: 0, () => View())
-            { CreateHeader = () => View().Header });
+        {
+            CreateHeader = () => View().Header,
+            // The macOS shell's Display slider moves every display as the All displays slider does.
+            Brightness = new IslandTileVolume(() => engine.AllLevel() is { } level ? level / 100.0 : null, value =>
+            {
+                engine.BeginAll();
+                engine.MoveAll((int)Math.Round(value * 100));
+                engine.EndAll();
+            }),
+        });
         context.Ui.AddCommands(Commands);
         context.Ui.AddCommandSearch(Values);
         AddSlot(context, DisplaysShortcuts.BrightnessUp, () => Settings.BrightnessUp, OnBrightness(+1));
