@@ -42,7 +42,14 @@ public sealed record IslandTileToggle(Func<bool> IsOn, Func<Task> Toggle, string
 /// <param name="Set">Sets the volume, 0 to 1. Called on the UI thread for every step of a drag, so it coalesces.</param>
 /// <param name="Muted">Whether the output is muted; null where the tile can't tell (the home then never shows it muted).</param>
 /// <param name="SetMuted">Mutes or unmutes the output; null where the tile can't (the speaker is then just a glyph).</param>
-public sealed record IslandTileVolume(Func<double?> Level, Action<double> Set, Func<bool>? Muted = null, Func<bool, Task>? SetMuted = null);
+public sealed record IslandTileVolume(Func<double?> Level, Action<double> Set, Func<bool>? Muted = null, Func<bool, Task>? SetMuted = null)
+{
+    /// <summary>Called before a gesture's first <see cref="Set"/> (a drag, or one key's step): a level that moves from a baseline takes it here.</summary>
+    public Action? Begin { get; init; }
+
+    /// <summary>Called after the gesture's last <see cref="Set"/>.</summary>
+    public Action? End { get; init; }
+}
 
 /// <summary>
 /// One module's part of an island tile (docs/phase-3/architecture.md §5).

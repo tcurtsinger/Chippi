@@ -105,7 +105,8 @@ internal sealed class NotchNowPlaying : UserControl
         nothingText.SetResourceReference(TextBlock.ForegroundProperty, "IslandTextSecondaryBrush");
         _asleep.Size = page ? 40 : 28;
         var nothing = new StackPanel { Orientation = Orientation.Horizontal, Children = { _asleep, nothingText } };
-        _nothing = page ? new Border { Height = 120, Child = new Border { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Child = nothing } } : Card(nothing);
+        // On the page: 120 tall at least, centered in whatever height the notch gives it (the rail's, when that's taller).
+        _nothing = page ? new Border { MinHeight = 120, Child = new Border { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Child = nothing } } : Card(nothing);
 
         Content = new Grid { Children = { _playing, _nothing } };
         _tick.Tick += (_, _) => ShowTime();

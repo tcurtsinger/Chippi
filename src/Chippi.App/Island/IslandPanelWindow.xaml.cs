@@ -1087,8 +1087,9 @@ public partial class IslandPanelWindow : Window
         var mic = groups.SelectMany(g => g.Parts).Select(p => p.Spec.Toggle).FirstOrDefault(t => t?.Name == "Microphone");
         if (mic is not null)
         {
+            // As on the bar: plain while live, a Critical disc with the struck mic while muted.
             bool muted = read("microphone state", mic.IsOn);
-            switches.Add(new("microphone", "Microphone", muted ? LucideIcons.MicOff : LucideIcons.Mic, !muted, mic.Toggle));
+            switches.Add(new("microphone", "Microphone", muted ? LucideIcons.MicOff : LucideIcons.Mic, !muted, mic.Toggle, Alert: muted, Neutral: true));
         }
         return switches;
     }
@@ -1242,7 +1243,8 @@ public partial class IslandPanelWindow : Window
     /// </summary>
     private void Reshape(bool snap)
     {
-        Card.Height = AtNotch ? NotchPageHeight() : _page is null ? _grid.HomeHeight : IslandPage.Height;
+        // In the notch the page has the content area's height: its own, or the rail's when that's taller (Nothing playing centers in it).
+        Card.Height = AtNotch ? Math.Max(NotchPageHeight(), Notch.RailHeight) : _page is null ? _grid.HomeHeight : IslandPage.Height;
         _target = Local(PanelFor(Card.Height));
         double fit = _target.Width / IslandPage.Width;
         _cardAt = _target.TopLeft;

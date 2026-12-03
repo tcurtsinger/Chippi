@@ -238,7 +238,6 @@ internal sealed class OverviewPage : Grid
         _module = module;
         _present = present;
         _open = open;
-        Width = IslandPage.BodyWidth;
         Height = IslandPage.BodyHeight;
     }
 

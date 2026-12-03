@@ -209,6 +209,31 @@ public sealed class PageTests : IDisposable
         });
     }
 
+    [Fact]
+    public async Task In_the_notchs_366_the_tiles_share_its_width()
+    {
+        await StartAsync();
+        for (int i = 0; i < 20; i++)
+            await _module.Shelf!.AddTextAsync($"note {i}");
+        WpfTestThread.Run(() =>
+        {
+            var page = (ShelfPage)_ui.Spec!.CreateSection();
+            Load(page);
+            page.Measure(new Size(366, 304));
+            page.Arrange(new Rect(0, 0, 366, 304));
+            page.UpdateLayout(); // the body's new width lays the tiles out again
+            page.UpdateLayout();
+            var tiles = Find<Button>(page).Where(b => b.Tag is long).ToList();
+            Assert.Equal(20, tiles.Count);
+            Assert.Equal((366 - 6 * 8) / 7.0, tiles[0].Width, 3);
+            Assert.All(tiles, t => Assert.True(t.TranslatePoint(new Point(t.ActualWidth, 0), page).X <= 366 + 0.5));
+        });
+    }
+
+    [Fact]
+    public void The_layout_fits_any_width() =>
+        Assert.Equal(366, 7 * ShelfPage.Layout(20, 366).Width + 6 * 8, 3);
+
     // ---- Helpers ----
 
     private static DataObject Data(string format, object value)

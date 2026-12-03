@@ -32,11 +32,15 @@ public sealed class NotchSwitchesTests
         Assert.True(switches[0].On);
         Assert.False(switches[1].On);
         Assert.Same(Chippi.UI.Controls.LucideIcons.MicOff, switches[1].Glyph);
+        Assert.True(switches[1].Alert); // muted: the Critical disc
+        Assert.False(switches[0].Alert || switches[0].Neutral); // Keep awake: the accent while on
 
         muted = false;
         switches = IslandPanelWindow.NotchSwitches(groups, Read);
         Assert.True(switches[1].On);
         Assert.Same(Chippi.UI.Controls.LucideIcons.Mic, switches[1].Glyph);
+        Assert.False(switches[1].Alert);
+        Assert.True(switches[1].Neutral); // live: plain, not lit
     }
 
     [Fact]

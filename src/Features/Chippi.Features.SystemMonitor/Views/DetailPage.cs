@@ -42,7 +42,6 @@ internal sealed class DetailPage : Grid
         Kind = kind;
         _module = module;
         _present = present;
-        Width = IslandPage.BodyWidth;
         Height = IslandPage.BodyHeight;
         _hero = new Hero(Look.Island, 32, 18);
         _second = new Hero(Look.Island, 32, 18) { Margin = new Thickness(24, 0, 0, 0) };

@@ -20,6 +20,23 @@ public sealed partial class ModuleTests
     }
 
     [Fact]
+    public async Task History_fits_the_macOS_shells_notch_at_366()
+    {
+        await StartHistoryAsync();
+        _history.SetRecording(true);
+        for (int i = 0; i < 40; i++)
+            _hub.CopyText(i % 3 == 0 ? $"A long line of notes about the quarterly release schedule and its approvals, number {i}" : $"clip {i}");
+        await _history.History!.IdleAsync();
+        WpfTestThread.Run(() =>
+        {
+            var view = (ClipboardView)_historyUi.Spec!.CreateSection();
+            Load(view);
+            try { NotchFit.Check(view, "Clipboard"); }
+            finally { view.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent)); }
+        });
+    }
+
+    [Fact]
     public async Task A_matched_line_is_visible_closed_and_open_and_copy_keeps_the_whole_clip()
     {
         await StartHistoryAsync();

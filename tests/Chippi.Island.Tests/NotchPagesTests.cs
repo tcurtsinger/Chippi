@@ -47,7 +47,7 @@ public sealed class NotchPagesTests
         controls.SetLevels(new IslandTileVolume(() => sound, v => sound = v), new IslandTileVolume(() => 0.7, _ => { }));
         controls.SetSwitches([
             new("keep-awake", "Keep awake", Chippi.UI.Controls.LucideIcons.Coffee, true, () => Task.CompletedTask),
-            new("microphone", "Microphone", Chippi.UI.Controls.LucideIcons.Mic, true, () => Task.CompletedTask)]);
+            new("microphone", "Microphone", Chippi.UI.Controls.LucideIcons.Mic, true, () => Task.CompletedTask, Neutral: true)]);
         var host = Host(controls);
         Assert.Equal(["Media", "Sound", "Display", "Keep awake", "Microphone"], controls.Showing);
         // The home hugs its rows: well under a full page, and the notch is then as tall as its rail.
@@ -83,6 +83,18 @@ public sealed class NotchPagesTests
         var host = Host(page);
         Assert.True(page.ShowsNothing);
         Assert.Equal(120, host.ActualHeight, 1);
+        // Given the rail's taller height, the row sits in its middle.
+        host.Height = 239;
+        host.Measure(new Size(IslandGeometry.NotchContentWidth, 239));
+        host.Arrange(new Rect(0, 0, IslandGeometry.NotchContentWidth, 239));
+        host.UpdateLayout();
+        var words = Descendants(page).OfType<TextBlock>().Single(t => t.Text == "Nothing playing");
+        double middle = words.TranslatePoint(new Point(0, words.ActualHeight / 2), host).Y;
+        Assert.Equal(239 / 2.0, middle, 0);
+        host.Height = double.NaN;
+        host.Measure(new Size(IslandGeometry.NotchContentWidth, double.PositiveInfinity));
+        host.Arrange(new Rect(host.DesiredSize));
+        host.UpdateLayout();
         Assert.DoesNotContain(Descendants(page).OfType<Button>(), b => AutomationProperties.GetName(b) == "Back");
         Save(host, "notch-now-playing-nothing");
 
@@ -96,6 +108,83 @@ public sealed class NotchPagesTests
         Assert.Equal(["Previous", "Pause", "Next"], Descendants(page).OfType<Button>().Select(b => AutomationProperties.GetName(b)));
         Assert.DoesNotContain(Descendants(page).OfType<TextBlock>(), t => t.Text == "Now Playing");
         Save(host, "notch-now-playing-playing");
+    });
+
+    [Fact]
+    public void ARefreshDuringADragOrWithASwitchFocusedKeepsTheControlsInPlace() => WpfTestThread.Run(() =>
+    {
+        var controls = new NotchControls(null);
+        int begins = 0, ends = 0;
+        var sets = new List<double>();
+        double reading = 0.5;
+        var display = new IslandTileVolume(() => reading, sets.Add) { Begin = () => begins++, End = () => ends++ };
+        controls.SetLevels(new IslandTileVolume(() => 0.4, _ => { }), display);
+        NotchSwitch Awake(bool on) => new("keep-awake", "Keep awake", Chippi.UI.Controls.LucideIcons.Coffee, on, () => Task.CompletedTask);
+        controls.SetSwitches([Awake(false)]);
+        Host(controls);
+        var card = controls.DisplayLevel.Card;
+        var button = Descendants(controls).OfType<Button>().Single();
+
+        // A drag: one Begin, a Set for each step, and a status refresh in the middle leaves the slider alone.
+        NotchControls.StartDrag(controls.DisplayLevel);
+        controls.DisplayLevel.Slider.Value = 60;
+        reading = 0.9;
+        controls.SetLevels(new IslandTileVolume(() => 0.4, _ => { }), display);
+        controls.SetSwitches([Awake(true)]);
+        Assert.Same(card, controls.DisplayLevel.Card);
+        Assert.NotNull(card.Parent);
+        Assert.Equal(60, controls.DisplayLevel.Value);
+        controls.DisplayLevel.Slider.Value = 70;
+        NotchControls.EndDrag(controls.DisplayLevel);
+        Assert.Equal((1, 1), (begins, ends));
+        Assert.Equal([0.6, 0.7], sets);
+
+        // The switch is the same button, so its focus and a press carry on; it shows the new state.
+        Assert.Same(button, Descendants(controls).OfType<Button>().Single());
+        Assert.Equal("On", AutomationProperties.GetItemStatus(button));
+
+        // After the drag a refresh reads the level again; a key's step is a gesture of its own.
+        controls.SetLevels(new IslandTileVolume(() => 0.4, _ => { }), display);
+        Assert.Equal(90, controls.DisplayLevel.Value);
+        controls.DisplayLevel.Slider.Value = 95;
+        Assert.Equal((2, 2), (begins, ends));
+    });
+
+    [Fact]
+    public void KeepAwakeIsLitWhileOnAndAMutedMicrophoneIsCritical() => WpfTestThread.Run(() =>
+    {
+        var controls = new NotchControls(null);
+        controls.SetSwitches([
+            new("keep-awake", "Keep awake", Chippi.UI.Controls.LucideIcons.Coffee, true, () => Task.CompletedTask),
+            new("microphone", "Microphone", Chippi.UI.Controls.LucideIcons.Mic, true, () => Task.CompletedTask, Neutral: true)]);
+        Host(controls);
+        var lit = controls.DiscOf("Keep awake");
+        var live = controls.DiscOf("Microphone");
+        Assert.NotSame(lit, live);
+        controls.SetSwitches([
+            new("keep-awake", "Keep awake", Chippi.UI.Controls.LucideIcons.Coffee, false, () => Task.CompletedTask),
+            new("microphone", "Microphone", Chippi.UI.Controls.LucideIcons.MicOff, false, () => Task.CompletedTask, Alert: true, Neutral: true)]);
+        Assert.Equal(Color.FromRgb(0xC4, 0x2B, 0x1C), ((SolidColorBrush)controls.DiscOf("Microphone")!).Color);
+        Assert.Same(live, controls.DiscOf("Keep awake")); // off: plain
+    });
+
+    [Fact]
+    public void TheLevelsArePillsTheKeyboardAndUiAutomationMove() => WpfTestThread.Run(() =>
+    {
+        var controls = new NotchControls(null);
+        double sound = 0.3;
+        controls.SetLevels(new IslandTileVolume(() => sound, v => sound = v), null);
+        Host(controls);
+        var slider = controls.SoundLevel.Slider;
+        Assert.DoesNotContain(Descendants(slider).OfType<System.Windows.Controls.Primitives.Thumb>(), t => t.ActualWidth > 0); // no thumb
+        Assert.Equal(18, Descendants(slider).OfType<Border>().First(b => b.CornerRadius.TopLeft == 9).ActualHeight, 1);
+        var peer = new System.Windows.Automation.Peers.SliderAutomationPeer(slider);
+        var range = (System.Windows.Automation.Provider.IRangeValueProvider)peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.RangeValue);
+        Assert.Equal(30, range.Value);
+        range.SetValue(45);
+        Assert.Equal(0.45, sound, 3);
+        System.Windows.Controls.Slider.IncreaseSmall.Execute(null, slider);
+        Assert.Equal(0.5, sound, 3);
     });
 
     [Fact]
@@ -132,7 +221,7 @@ public sealed class NotchPagesTests
         // The page moves into the open notch, right of the rail and under the band, keeping the host's styles and ink.
         var page = (UIElement)host.Child;
         host.Child = null;
-        var copy = new Border { Width = content.Width, Child = page, Resources = host.Resources };
+        var copy = new Border { Width = content.Width, Height = height, Child = page, Resources = host.Resources }; // the engine gives the page the content area's height
         TextElement(copy);
         Canvas.SetLeft(copy, content.X);
         Canvas.SetTop(copy, content.Y);

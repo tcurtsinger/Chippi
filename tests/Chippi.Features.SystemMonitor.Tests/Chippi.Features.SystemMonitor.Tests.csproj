@@ -12,6 +12,7 @@
     <PackageReference Include="xunit.runner.visualstudio" />
     <Using Include="Xunit" />
     <Compile Include="../Chippi.Island.Tests/WpfTestThread.cs" Link="WpfTestThread.cs" />
+    <Compile Include="../Chippi.Island.Tests/NotchFit.cs" Link="NotchFit.cs" />
     <ProjectReference Include="../../src/Features/Chippi.Features.SystemMonitor/Chippi.Features.SystemMonitor.csproj" />
   </ItemGroup>
 </Project>

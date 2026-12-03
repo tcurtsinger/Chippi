@@ -29,7 +29,7 @@ internal sealed class SystemView : UserControl
     private readonly Present _present;
     private readonly OverviewPage _overview;
     private readonly Dictionary<Detail, DetailPage> _details = [];
-    private readonly Grid _host = new() { Width = IslandPage.BodyWidth, Height = IslandPage.BodyHeight, ClipToBounds = false };
+    private readonly Grid _host = new() { Height = IslandPage.BodyHeight, ClipToBounds = false };
     private readonly TextBlock _title = new() { Text = "System", FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _picker;
     private readonly TextBlock _pickerText;
