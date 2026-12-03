@@ -41,6 +41,9 @@ internal sealed class DockController : IDisposable
 
     public IReadOnlyList<DockApp> Apps { get; private set; } = [];
 
+    /// <summary>The Finder tile with its windows, while the Finder feature runs; else null.</summary>
+    public DockApp? Finder { get; private set; }
+
     public MacDesktopSettings Settings => _module.Settings;
 
     public MacShell Shell => _shell;
@@ -157,6 +160,9 @@ internal sealed class DockController : IDisposable
             _appIds.Remove(gone);
         foreach (var gone in _appIdMisses.Keys.Where(h => !_known.Contains(h)).ToArray())
             _appIdMisses.Remove(gone);
+        Finder = null;
+        if (_shell.Context.IsFeatureRunning(DockFinder.Feature))
+            (Finder, windows) = DockFinder.Split(windows, AppId);
         Apps = DockApps.Arrange(DockApps.Compose(pins, windows, AppId, Named), _order);
         _window?.SetApps(Apps);
     }
@@ -250,6 +256,11 @@ internal sealed class DockController : IDisposable
 
     public void Launch(string target, string arguments = "")
     {
+        if (target == DockFinder.Launch)
+        {
+            RunCommand(DockFinder.NewWindow);
+            return;
+        }
         if (_shell.Pc is not { } pc)
             return;
         try
@@ -270,6 +281,23 @@ internal sealed class DockController : IDisposable
 
     public void OpenStart() => _ = _shell.TapAsync(0x5B);
 
+    /// <summary>Runs a feature's command by its key (Finder's New window).</summary>
+    private void RunCommand(string key)
+    {
+        if (_shell.Context.Commands().FirstOrDefault(c => c.Key == key) is not { } command)
+        {
+            Log.Warn($"macOS shell: nothing runs {key}");
+            return;
+        }
+        _ = Do();
+
+        async Task Do()
+        {
+            try { await command.Run(); }
+            catch (Exception ex) { Log.Warn($"macOS shell: {key} failed", ex); }
+        }
+    }
+
     // ----- Menus -----
 
     public IReadOnlyList<BarMenuItem> Menu(DockApp app)
@@ -284,16 +312,19 @@ internal sealed class DockController : IDisposable
         items.Add(app.Running
             ? new BarMenuItem("New window") { Run = () => Launch(app.Launch) }
             : new BarMenuItem("Open") { Run = () => Launch(app.Launch) });
-        items.Add(app.Pinned
-            ? new BarMenuItem("Remove from Dock") { Run = () => Unpin(app.Launch, offerUndo: true) }
-            : new BarMenuItem("Keep in Dock") { Run = () => Pin(app.Launch, null) });
+        bool finder = app.Key == DockFinder.Key;
+        if (!finder)
+            items.Add(app.Pinned
+                ? new BarMenuItem("Remove from Dock") { Run = () => Unpin(app.Launch, offerUndo: true) }
+                : new BarMenuItem("Keep in Dock") { Run = () => Pin(app.Launch, null) });
         if (File.Exists(app.Path))
             items.Add(new BarMenuItem("Show in Explorer") { Run = () => ShowInExplorer(app.Path) });
         if (app.Running)
         {
             items.Add(BarMenuItem.Separator);
             items.Add(new BarMenuItem(app.Windows.Count == 1 ? "Close window" : "Close windows") { Run = () => CloseAll(app) });
-            items.Add(new BarMenuItem("Quit") { Run = () => Quit(app) });
+            if (!finder)
+                items.Add(new BarMenuItem("Quit") { Run = () => Quit(app) });
         }
         return items;
     }

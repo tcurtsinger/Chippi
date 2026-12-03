@@ -178,15 +178,15 @@ public sealed class EngineTests : IDisposable
     [Fact]
     public void Settings_remember_each_folders_view_and_cap_them()
     {
-        var settings = new FinderSettings().WithView(@"C:\a", FinderView.List).WithView(@"C:\b", FinderView.Gallery).WithView(@"c:\A\", FinderView.Columns);
-        Assert.Equal(FinderView.Columns, settings.ViewOf(@"C:\a"));
-        Assert.Equal(FinderView.Gallery, settings.ViewOf(@"C:\b"));
-        Assert.Equal(FinderView.Columns, settings.ViewOf(@"C:\new")); // the last one chosen
+        var settings = new FinderSettings().WithView(@"C:\a", ViewMode.List).WithView(@"C:\b", ViewMode.Gallery).WithView(@"c:\A\", ViewMode.Columns);
+        Assert.Equal(ViewMode.Columns, settings.ViewOf(@"C:\a"));
+        Assert.Equal(ViewMode.Gallery, settings.ViewOf(@"C:\b"));
+        Assert.Equal(ViewMode.Columns, settings.ViewOf(@"C:\new")); // the last one chosen
         Assert.Equal(2, settings.Views.Count);
         for (int i = 0; i < FinderSettings.MaxRememberedViews + 10; i++)
-            settings = settings.WithView($@"C:\f{i}", FinderView.Icons);
+            settings = settings.WithView($@"C:\f{i}", ViewMode.Icons);
         Assert.Equal(FinderSettings.MaxRememberedViews, settings.Views.Count);
-        Assert.Equal(FinderView.Icons, settings.ViewOf(@"C:\b") == FinderView.Icons ? FinderView.Icons : FinderView.List); // dropped: the default
+        Assert.Equal(ViewMode.Icons, settings.ViewOf(@"C:\b") == ViewMode.Icons ? ViewMode.Icons : ViewMode.List); // dropped: the default
     }
 
     [Fact]
@@ -195,13 +195,13 @@ public sealed class EngineTests : IDisposable
         var broken = new FinderSettings
         {
             Width = double.NaN, Height = 5, SidebarWidth = 900, Left = double.PositiveInfinity,
-            DefaultView = (FinderView)42, SortBy = (SortColumn)9, Views = null!, Favorites = ["", @"C:\x"],
+            DefaultView = (ViewMode)42, SortBy = (SortColumn)9, Views = null!, Favorites = ["", @"C:\x"],
         }.Validated();
         Assert.Equal(FinderSettings.DefaultWidth, broken.Width);
         Assert.Equal(320, broken.Height);
         Assert.Equal(FinderSettings.MaxSidebar, broken.SidebarWidth);
         Assert.Null(broken.Left);
-        Assert.Equal(FinderView.Icons, broken.DefaultView);
+        Assert.Equal(ViewMode.Icons, broken.DefaultView);
         Assert.Equal(SortColumn.Name, broken.SortBy);
         Assert.Empty(broken.Views);
         Assert.Equal([@"C:\x"], broken.Favorites);

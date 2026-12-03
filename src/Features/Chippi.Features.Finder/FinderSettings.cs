@@ -6,7 +6,7 @@ using Chippi.Features.Finder.Engine;
 namespace Chippi.Features.Finder;
 
 /// <summary>A Finder view.</summary>
-public enum FinderView { Icons, List, Columns, Gallery }
+public enum ViewMode { Icons, List, Columns, Gallery }
 
 /// <summary>Finder's settings: the window's place and size, the sidebar, each folder's view, the added favorites.</summary>
 public sealed record FinderSettings
@@ -29,7 +29,7 @@ public sealed record FinderSettings
 
     public double SidebarWidth { get; init; } = DefaultSidebar;
 
-    public FinderView DefaultView { get; init; } = FinderView.Icons;
+    public ViewMode DefaultView { get; init; } = ViewMode.Icons;
 
     /// <summary>Each folder's view, by path; the newest last.</summary>
     public IReadOnlyList<FolderView> Views { get; init; } = [];
@@ -42,11 +42,11 @@ public sealed record FinderSettings
 
     public bool ShowHidden { get; init; }
 
-    public FinderView ViewOf(string folder) =>
+    public ViewMode ViewOf(string folder) =>
         Views.LastOrDefault(v => Sidebar.Same(v.Folder, folder))?.View ?? DefaultView;
 
     /// <summary>Remembers <paramref name="view"/> for <paramref name="folder"/>, and makes it the one new folders open in.</summary>
-    public FinderSettings WithView(string folder, FinderView view)
+    public FinderSettings WithView(string folder, ViewMode view)
     {
         var views = Views.Where(v => !Sidebar.Same(v.Folder, folder)).Append(new FolderView(folder, view)).ToList();
         if (views.Count > MaxRememberedViews)
@@ -64,10 +64,10 @@ public sealed record FinderSettings
         SidebarWidth = Math.Clamp(double.IsFinite(SidebarWidth) ? SidebarWidth : DefaultSidebar, MinSidebar, MaxSidebar),
         Views = Views?.Where(v => !string.IsNullOrEmpty(v?.Folder)).ToList() ?? [],
         Favorites = Favorites?.Where(f => !string.IsNullOrEmpty(f)).ToList() ?? [],
-        DefaultView = Enum.IsDefined(DefaultView) ? DefaultView : FinderView.Icons,
+        DefaultView = Enum.IsDefined(DefaultView) ? DefaultView : ViewMode.Icons,
         SortBy = Enum.IsDefined(SortBy) ? SortBy : SortColumn.Name,
     };
 }
 
 /// <summary>The view a folder was last shown in.</summary>
-public sealed record FolderView(string Folder, FinderView View);
+public sealed record FolderView(string Folder, ViewMode View);
