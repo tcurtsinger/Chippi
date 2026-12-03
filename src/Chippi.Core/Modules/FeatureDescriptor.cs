@@ -6,6 +6,7 @@ namespace Chippi.Core.Modules;
 /// <summary>Where a feature sits in the Features hub. Order here is the hub's group order.</summary>
 public enum FeatureGroup
 {
+    Desktop,
     Files,
     Sound,
     System,

@@ -64,7 +64,7 @@ internal sealed class MacShell(ModuleContext context, IslandActivityHub? activit
         if (Pc is not { } pc || KeyCombo.Parse(keys) is not { } combo)
             return;
         try { await pc.PressAsync(combo); }
-        catch (ActionFailure ex) { Chippi.Core.Diagnostics.Log.Warn($"Mac-style desktop: {keys} failed", ex); }
+        catch (ActionFailure ex) { Chippi.Core.Diagnostics.Log.Warn($"macOS shell: {keys} failed", ex); }
     }
 
     /// <summary>Presses one key alone (the Windows key for Start).</summary>
@@ -73,7 +73,7 @@ internal sealed class MacShell(ModuleContext context, IslandActivityHub? activit
         if (Pc is not { } pc)
             return;
         try { await pc.PressAsync(new KeyCombo(KeyModifiers.None, vk)); }
-        catch (ActionFailure ex) { Chippi.Core.Diagnostics.Log.Warn("Mac-style desktop: a key failed", ex); }
+        catch (ActionFailure ex) { Chippi.Core.Diagnostics.Log.Warn("macOS shell: a key failed", ex); }
     }
 
     /// <summary>A Window action on <paramref name="window"/>, through the shared PC.</summary>
@@ -88,6 +88,6 @@ internal sealed class MacShell(ModuleContext context, IslandActivityHub? activit
             else
                 pc.Window(window, action);
         }
-        catch (ActionFailure ex) { Chippi.Core.Diagnostics.Log.Warn($"Mac-style desktop: {action} failed", ex); }
+        catch (ActionFailure ex) { Chippi.Core.Diagnostics.Log.Warn($"macOS shell: {action} failed", ex); }
     }
 }

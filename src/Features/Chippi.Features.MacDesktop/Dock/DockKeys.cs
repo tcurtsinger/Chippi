@@ -47,7 +47,7 @@ internal sealed class DockKeys(Action<int> open) : IInputFilter
         if (!key.WasDown)
         {
             try { Registration?.Mask(); }
-            catch (Exception ex) { Chippi.Core.Diagnostics.Log.Warn("Mac-style desktop: masking Win failed", ex); }
+            catch (Exception ex) { Chippi.Core.Diagnostics.Log.Warn("macOS shell: masking Win failed", ex); }
             open((int)(key.Vk - 0x31));
         }
         return true;

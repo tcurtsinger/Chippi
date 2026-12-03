@@ -49,7 +49,7 @@ public sealed record MacDesktopSettings
     {
         if (!Enum.IsDefined(Style) || !Enum.IsDefined(DockHide) || !Enum.IsDefined(DockPosition)
             || MagnifiedSize is < MinMagnified or > MaxMagnified)
-            throw new ArgumentException("Invalid Mac-style desktop settings");
+            throw new ArgumentException("Invalid macOS shell settings");
     }
 
     public bool IsMac => Style == DesktopStyle.MacStyle;

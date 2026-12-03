@@ -87,7 +87,7 @@ internal static class BarMenu
         try { menu.IsOpen = true; }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            Log.Warn("Mac-style desktop: a menu didn't open", ex);
+            Log.Warn("macOS shell: a menu didn't open", ex);
             focus.Release(holder);
             closed?.Invoke();
             return menu;
@@ -168,7 +168,7 @@ internal static class BarMenu
                 try { Fill(row.Items, children(), release); }
                 catch (Exception ex)
                 {
-                    Log.Warn("Mac-style desktop: reading a submenu failed", ex);
+                    Log.Warn("macOS shell: reading a submenu failed", ex);
                     row.Items.Clear();
                     row.Items.Add(new MenuItem { Header = new TextBlock { Text = "Failed" }, IsEnabled = false });
                 }
@@ -185,7 +185,7 @@ internal static class BarMenu
                     if (item.InFront)
                         release();
                     try { run(); }
-                    catch (Exception ex) { Log.Warn($"Mac-style desktop: {item.Text} failed", ex); }
+                    catch (Exception ex) { Log.Warn($"macOS shell: {item.Text} failed", ex); }
                 });
             };
         }

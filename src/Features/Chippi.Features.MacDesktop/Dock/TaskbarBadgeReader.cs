@@ -44,7 +44,7 @@ internal sealed class TaskbarBadgeReader : IDisposable
                 // Explorer restarted or is busy: find the taskbar again next time.
                 _frame = null;
                 if (!_warned)
-                    Log.Warn("Mac-style desktop: reading the taskbar's badges failed", ex);
+                    Log.Warn("macOS shell: reading the taskbar's badges failed", ex);
                 _warned = true;
                 continue;
             }

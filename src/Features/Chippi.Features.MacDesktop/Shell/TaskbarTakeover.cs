@@ -55,7 +55,7 @@ public sealed class TaskbarJournal(string path)
     public void Delete()
     {
         try { File.Delete(Path); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Warn("Mac-style desktop: deleting the taskbar journal failed", ex); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Warn("macOS shell: deleting the taskbar journal failed", ex); }
     }
 
     /// <summary>Where the real profile keeps it, for <c>--restore</c> and uninstall, which run without a module.</summary>
@@ -82,7 +82,7 @@ public sealed class TaskbarTakeover(ITaskbarShell shell, TaskbarJournal journal)
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // Never hide the taskbar without a way to give it back after a crash.
-                Log.Warn("Mac-style desktop: saving the taskbar's state failed; leaving it as it is", ex);
+                Log.Warn("macOS shell: saving the taskbar's state failed; leaving it as it is", ex);
                 return false;
             }
         }
@@ -123,7 +123,7 @@ public sealed class TaskbarTakeover(ITaskbarShell shell, TaskbarJournal journal)
     public static void Restore()
     {
         try { new TaskbarTakeover(new WindowsTaskbars(), new TaskbarJournal(TaskbarJournal.DefaultPath)).GiveBack(); }
-        catch (Exception ex) { Log.Warn("Mac-style desktop: giving the taskbar back failed", ex); }
+        catch (Exception ex) { Log.Warn("macOS shell: giving the taskbar back failed", ex); }
     }
 
     /// <summary>Whether Windows is shutting down, restarting or signing out right now.</summary>

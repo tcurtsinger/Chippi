@@ -56,7 +56,7 @@ internal sealed class StatusReadings : IDisposable
         _slow = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background, (_, _) => ReadSlow(), dispatcher);
         _fast = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => { ReadLanguage(); ReadCpu(); _ = ReadVolumeAsync(); }, dispatcher);
         try { Windows.Networking.Connectivity.NetworkInformation.NetworkStatusChanged += OnNetworkChanged; }
-        catch (Exception ex) { Chippi.Core.Diagnostics.Log.Warn("Mac-style desktop: watching the network failed", ex); }
+        catch (Exception ex) { Chippi.Core.Diagnostics.Log.Warn("macOS shell: watching the network failed", ex); }
         ReadSlow();
         ReadLanguage();
         _ = ReadVolumeAsync();

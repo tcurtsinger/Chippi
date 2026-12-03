@@ -90,7 +90,7 @@ internal sealed class DockController : IDisposable
             // The first start brings the taskbar's pins over.
             var imported = DockPins.FromTaskbar();
             Save(Settings with { Pins = imported });
-            Log.Info($"Mac-style desktop: brought {imported.Count} pins over from the taskbar");
+            Log.Info($"macOS shell: brought {imported.Count} pins over from the taskbar");
         }
         foreach (var (min, max) in new[] { (Native.EventSystemForeground, Native.EventSystemForeground), (Native.EventSystemMinimizeStart, Native.EventSystemMinimizeEnd),
             (Native.EventObjectDestroy, Native.EventObjectHide), (Native.EventObjectNameChange, Native.EventObjectNameChange) })
@@ -117,7 +117,7 @@ internal sealed class DockController : IDisposable
             catch (Exception ex)
             {
                 // Windows refused the hook: the dock works, only its keys don't.
-                Log.Warn("Mac-style desktop: Win+number for the dock failed", ex);
+                Log.Warn("macOS shell: Win+number for the dock failed", ex);
             }
         }
     }
@@ -203,7 +203,7 @@ internal sealed class DockController : IDisposable
         try { _ = _module.ApplyAsync(settings); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            Log.Warn("Mac-style desktop: saving the dock failed", ex);
+            Log.Warn("macOS shell: saving the dock failed", ex);
         }
     }
 
@@ -238,7 +238,7 @@ internal sealed class DockController : IDisposable
     public void Activate(nint window)
     {
         if (!ForegroundRight.Show(window))
-            Log.Warn("Mac-style desktop: a window didn't come to the front");
+            Log.Warn("macOS shell: a window didn't come to the front");
     }
 
     /// <summary>The app with its windows on every desktop, matched as the dock matches them; null when it has none.</summary>
@@ -263,7 +263,7 @@ internal sealed class DockController : IDisposable
         }
         catch (ActionFailure ex)
         {
-            Log.Warn($"Mac-style desktop: opening {Path.GetFileName(target)} failed", ex);
+            Log.Warn($"macOS shell: opening {Path.GetFileName(target)} failed", ex);
             _window?.ShowStatus("Open failed");
         }
     }
@@ -361,7 +361,7 @@ internal sealed class DockController : IDisposable
         try { _shell.Pc?.Open(target); }
         catch (ActionFailure ex)
         {
-            Log.Warn("Mac-style desktop: opening failed", ex);
+            Log.Warn("macOS shell: opening failed", ex);
             _window?.ShowStatus("Open failed");
         }
     }
@@ -369,7 +369,7 @@ internal sealed class DockController : IDisposable
     private void ShowInExplorer(string path)
     {
         try { _shell.Pc?.LaunchExecutable(new ExecutableLaunch(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"/select,\"{path}\"")); }
-        catch (ActionFailure ex) { Log.Warn("Mac-style desktop: Show in Explorer failed", ex); }
+        catch (ActionFailure ex) { Log.Warn("macOS shell: Show in Explorer failed", ex); }
     }
 
     private void CloseAll(DockApp app)
@@ -395,7 +395,7 @@ internal sealed class DockController : IDisposable
         int result = await Task.Run(() => SHEmptyRecycleBin(0, null, 0x1 | 0x2 | 0x4)); // no confirm, no progress, no sound
         if (result < 0 && result != unchecked((int)0x8000FFFF))
         {
-            Log.Warn($"Mac-style desktop: emptying the Recycle Bin failed (0x{result:X8})");
+            Log.Warn($"macOS shell: emptying the Recycle Bin failed (0x{result:X8})");
             _window?.ShowStatus("Empty failed");
         }
         _window?.CheckBin();
@@ -464,7 +464,7 @@ internal sealed class DockController : IDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
-                Log.Warn("Mac-style desktop: moving to Downloads failed", ex);
+                Log.Warn("macOS shell: moving to Downloads failed", ex);
                 failed = true;
             }
         }
@@ -498,7 +498,7 @@ internal sealed class DockController : IDisposable
         // Declining Windows' question (1223, or the operation's own 0x75) is an answer, not a failure.
         if (result != 0 && !aborted && result is not (1223 or 0x75))
         {
-            Log.Warn($"Mac-style desktop: recycling failed ({result})");
+            Log.Warn($"macOS shell: recycling failed ({result})");
             _window?.ShowStatus("Delete failed");
         }
         _window?.CheckBin();
