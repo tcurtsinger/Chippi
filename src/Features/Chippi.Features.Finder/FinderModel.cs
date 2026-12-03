@@ -521,6 +521,11 @@ public sealed class FinderModel : IDisposable
         var read = await clipboard.ReadAsync();
         if (read.Content is not { Files: { Count: > 0 } files } content)
             return;
+        if (content.Cut && _services.Cut is { } used && used.UsedUp(read.Sequence))
+        {
+            await used.MovedAsync(read.Sequence); // its files moved already: only try the clear again
+            return;
+        }
         var result = await TransferCoreAsync(files, here, content.Cut);
         if (content.Cut && result?.Outcome == FileOpOutcome.Done && _services.Cut is { } board)
             await board.MovedAsync(read.Sequence);

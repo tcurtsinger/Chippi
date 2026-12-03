@@ -17,6 +17,7 @@ public sealed class CutBoard(IClipboardHub clipboard)
     private HashSet<string>? _paths;
     private IDisposable? _listening;
     private int _cuts;
+    private readonly Queue<uint> _used = new();
 
     /// <summary>The dimmed items changed.</summary>
     public event Action? Changed;
@@ -68,8 +69,23 @@ public sealed class CutBoard(IClipboardHub clipboard)
     {
         if (sequence == 0)
             return;
+        // Used up before the clear is tried: another app holding the clipboard (Busy) can't leave it pasteable here.
+        lock (_gate)
+        {
+            if (!_used.Contains(sequence))
+                _used.Enqueue(sequence);
+            while (_used.Count > 16)
+                _used.Dequeue();
+        }
         if (await clipboard.WriteIfCurrentAsync(new ClipContent(), sequence) == ClipStatus.Ok)
             End();
+    }
+
+    /// <summary>Whether the cut read at <paramref name="sequence"/> has already moved: a paste of it moves nothing.</summary>
+    public bool UsedUp(uint sequence)
+    {
+        lock (_gate)
+            return sequence != 0 && _used.Contains(sequence);
     }
 
     private void End(int? cut = null)

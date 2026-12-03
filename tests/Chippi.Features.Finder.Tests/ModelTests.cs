@@ -209,6 +209,27 @@ public sealed class ModelTests
     }
 
     [Fact]
+    public async Task A_cut_whose_clear_was_busy_never_moves_again()
+    {
+        var (one, two, ops, clipboard, path) = await Cut();
+        clipboard.BusyWrites = 1; // another app holds the clipboard as the move finishes
+        await two.PasteAsync();
+        Assert.True(clipboard.Content!.Cut); // still on the clipboard
+        // A new file is saved at the old path; pasting again must not move it.
+        await one.OpenAsync(Fixture.Home);
+        await one.PasteAsync();
+        Assert.Equal([$"move {path} > {Fixture.Documents}"], ops.Calls);
+        Assert.True(clipboard.Content!.IsEmpty); // the clear was tried again, and took
+        // A newer cut still moves.
+        await one.OpenAsync(Fixture.Downloads);
+        one.Click(30, false, false);
+        await one.CopyAsync(cut: true);
+        await two.PasteAsync();
+        Assert.Equal($"move {path} > {Fixture.Documents}", ops.Calls[^1]);
+        Assert.Equal(2, ops.Calls.Count);
+    }
+
+    [Fact]
     public async Task A_cancelled_move_keeps_the_cut()
     {
         var (_, two, ops, _, path) = await Cut();

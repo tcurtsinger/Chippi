@@ -218,8 +218,16 @@ internal static class Fixture
         public Task<ClipRead> ReadAsync(CancellationToken cancel = default) =>
             Task.FromResult(Content is null || Content.IsEmpty ? new ClipRead(ClipStatus.Empty) { Sequence = _sequence } : new ClipRead(ClipStatus.Ok, Content) { Sequence = _sequence });
 
+        /// <summary>The next guarded writes answer Busy, as when another app holds the clipboard open.</summary>
+        public int BusyWrites { get; set; }
+
         public Task<ClipStatus> WriteIfCurrentAsync(ClipContent content, uint sequence, CancellationToken cancel = default)
         {
+            if (BusyWrites > 0)
+            {
+                BusyWrites--;
+                return Task.FromResult(ClipStatus.Busy);
+            }
             if (sequence != _sequence)
                 return Task.FromResult(ClipStatus.Empty);
             Content = content;
