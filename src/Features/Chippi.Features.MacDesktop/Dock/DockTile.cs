@@ -94,6 +94,25 @@ internal sealed class DockTile : Grid
         return tile;
     }
 
+    /// <summary>
+    /// Finder: a folder on a blue tile, Chippi's own drawing. A click shows its windows or opens one; its menu lists them,
+    /// with New window and Close windows.
+    /// </summary>
+    public static DockTile Finder(DockWindow dock, DockApp app)
+    {
+        var tile = new DockTile(dock, DockFinder.Key, "Finder", null, () => dock.Controller.Menu(dock.Controller.Finder ?? app));
+        var face = new Border
+        {
+            Width = DockLayout.Icon, Height = DockLayout.Icon,
+            CornerRadius = new CornerRadius(DockLayout.Icon * 0.225),
+            Background = new LinearGradientBrush(Color.FromRgb(0x5A, 0xB0, 0xFF), Color.FromRgb(0x1F, 0x5F, 0xD6), new Point(0, 0), new Point(1, 1)),
+            Child = new LucideIcon { Data = LucideIcons.Folder, Size = 26, Brush = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+        };
+        tile._art.Children.Insert(0, Scaled(face));
+        tile.Update(app);
+        return tile;
+    }
+
     public static DockTile ForApp(DockWindow dock, DockApp app)
     {
         var tile = new DockTile(dock, app.Key, app.Name, null, () => dock.Controller.Menu(Current(dock, app.Key) ?? app));
@@ -489,7 +508,7 @@ internal sealed class DockTile : Grid
             return;
         if (App is { } app)
         {
-            var now = _dock.Controller.Apps.FirstOrDefault(a => a.Key == app.Key) ?? app;
+            var now = (app.Key == DockFinder.Key ? _dock.Controller.Finder : _dock.Controller.Apps.FirstOrDefault(a => a.Key == app.Key)) ?? app;
             if (!now.Running)
                 MarkLaunching();
             _dock.Controller.Click(now);

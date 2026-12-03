@@ -270,7 +270,9 @@ internal sealed class MenuBarController : IDisposable
         if (_front.IsDesktop)
             return Opening(
             [
-                new BarMenuItem("New File Explorer window") { Hint = "Win+E", Run = () => _ = Shell.PressAsync("Win+E") },
+                Shell.Context.IsFeatureRunning(Dock.DockFinder.Feature)
+                    ? new BarMenuItem("New Finder window") { Run = () => Run(Dock.DockFinder.NewWindow) }
+                    : new BarMenuItem("New File Explorer window") { Hint = "Win+E", Run = () => _ = Shell.PressAsync("Win+E") },
                 BarMenuItem.Separator,
                 new BarMenuItem("Display settings") { Run = () => Open("ms-settings:display") },
                 new BarMenuItem("Personalize") { Run = () => Open("ms-settings:personalization") },

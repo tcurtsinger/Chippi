@@ -280,6 +280,8 @@ public partial class App : Application
         shell.MacDesktop = new Chippi.Features.MacDesktop.MacDesktopModule(shell.Island, () =>
             string.Equals(shell.Services.DataRoot, Chippi.Core.Modules.ModuleServices.DefaultDataRoot, StringComparison.OrdinalIgnoreCase));
         shell.Registry.Register(shell.MacDesktop);
+        // Finder: the macOS shell's file browser (Shared/finder-brief.md). Its dock tile and bar item show while it runs.
+        shell.Registry.Register(new Chippi.Features.Finder.FinderModule());
 
 
         var windowLayouts = new Chippi.Features.WindowLayouts.WindowLayoutsModule(SnapDisplaySource.Connected);
