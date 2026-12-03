@@ -35,6 +35,10 @@ public partial class IslandPanelWindow : Window
     public const string NowPlayingKey = "now-playing";
 
     private const double OpenRadius = 8; // the Windows 11 widget look
+    internal const double SpotRadius = 18; // the macOS shell's spot on a second display, black in both themes
+
+    /// <summary>The open panel's corners: the spot's 18 in the macOS shell, the widget's 8 otherwise.</summary>
+    private double Corner => AtSpot ? SpotRadius : OpenRadius;
     private const double ShadowRoom = 40; // beside the shape, for its shadow
     internal static readonly TimeSpan GrowTime = TimeSpan.FromMilliseconds(260);
     internal static readonly TimeSpan ShrinkTime = TimeSpan.FromMilliseconds(190);
@@ -266,6 +270,9 @@ public partial class IslandPanelWindow : Window
         if (IsVisible)
             CloseIsland(immediate: true);
         AtSpot = spot;
+        if (!spot)
+            SetNotch(false); // back to the puck: its own panel, never the notch's
+        ApplySurface();
     }
 
     // ----- The macOS shell's notch (Shared/island-notch-brief.md) -----
@@ -318,17 +325,42 @@ public partial class IslandPanelWindow : Window
             CloseIsland(immediate: true);
         AtNotch = notch;
         Notch.Visibility = notch ? Visibility.Visible : Visibility.Collapsed;
-        if (notch)
+        ApplySurface();
+    }
+
+    private ResourceDictionary? _dark;
+
+    /// <summary>The surface is black, in both themes: the macOS shell's notch and its spot on a second display.</summary>
+    internal bool IsBlack => AtNotch || AtSpot;
+
+    /// <summary>
+    /// Black with no rim in the macOS shell, with the dark theme's island ink inside it so a page reads on the black in
+    /// the light theme too; the theme's widget surface for the puck.
+    /// </summary>
+    private void ApplySurface()
+    {
+        if (IsBlack)
         {
             ShapeFill.Background = ShapeShadow.Background = Brushes.Black;
             ShapeFill.BorderThickness = new Thickness(0);
+            if (_dark is null)
+            {
+                _dark = new ResourceDictionary { Source = new Uri("pack://application:,,,/Chippi.UI;component/Themes/Dark.xaml") };
+                Resources.MergedDictionaries.Add(_dark);
+            }
         }
         else
         {
             ShapeFill.SetResourceReference(Border.BackgroundProperty, "IslandBrush");
             ShapeShadow.SetResourceReference(Border.BackgroundProperty, "IslandBrush");
             ShapeFill.BorderThickness = new Thickness(1);
+            if (_dark is not null)
+            {
+                Resources.MergedDictionaries.Remove(_dark);
+                _dark = null;
+            }
         }
+        PointSharedKeys();
     }
 
     /// <summary>Raised when the panel opens or closes, or its page changes: the menu bar lights the page's icon.</summary>
@@ -336,7 +368,7 @@ public partial class IslandPanelWindow : Window
 
     /// <summary>The page's place: the spot, or the puck's corner.</summary>
     private Rect PanelFor(double height) => AtNotch
-        ? IslandGeometry.NotchPanelRect(_area.Monitor, _area.Scale, height * IslandGeometry.NotchContentWidth / IslandPage.Width)
+        ? IslandGeometry.NotchPanelRect(_area.Monitor, _area.Scale, Math.Max(height * IslandGeometry.NotchContentWidth / IslandPage.Width, Notch.RailHeight))
         : AtSpot
         ? IslandGeometry.SpotPanelRect(_area.Work, _area.Scale, height)
         : IslandGeometry.PanelRect(_puck, _area.Work, _area.Scale, height);
@@ -383,7 +415,7 @@ public partial class IslandPanelWindow : Window
     private void PointSharedKeys()
     {
         foreach (var (key, island) in SharedKeys)
-            Resources[key] = Application.Current?.TryFindResource(island);
+            Resources[key] = _dark is not null && _dark.Contains(island) ? _dark[island] : Application.Current?.TryFindResource(island);
         if (TryFindResource("IslandBorderBrush") is SolidColorBrush panel)
         {
             _widgetEdge = Colors.Transparent;
@@ -1172,7 +1204,7 @@ public partial class IslandPanelWindow : Window
         if (snap && _morph != Morph.Close)
         {
             _drawn = _target;
-            _radius = OpenRadius * _pageScale;
+            _radius = Corner * _pageScale;
             Draw();
         }
     }
@@ -1264,7 +1296,7 @@ public partial class IslandPanelWindow : Window
             Lerp(_from.Width, to.Width, x), Lerp(_from.Height, to.Height, y));
         // The round ends stretch with the small shape before resolving into the panel's normal corners.
         double softEnd = Math.Min(36, Math.Min(_drawn.Height, _drawn.Width) / 2);
-        _radius = _reduced ? OpenRadius * _pageScale : Lerp(softEnd, OpenRadius * _pageScale, SmoothStep((_openPhase - 0.16) / 0.74));
+        _radius = _reduced ? Corner * _pageScale : Lerp(softEnd, Corner * _pageScale, SmoothStep((_openPhase - 0.16) / 0.74));
         Root.Opacity = _reduced ? _openPhase : 1;
         double startInk = Ink(_phaseFrom);
         double inkTravel = startInk == end ? Travel(_phaseFrom, _openPhase, end) : Travel(startInk, Ink(_openPhase), end);
@@ -1316,7 +1348,7 @@ public partial class IslandPanelWindow : Window
         StopFrames();
         _openPhase = 0;
         _grid.Pet.Opacity = 1;
-        _radius = OpenRadius;
+        _radius = Corner;
         ShapeShadow.Opacity = 1;
         Hide();
         // Hide stops WPF's render target before the final close frame is presented. Do not reuse its old pixels.

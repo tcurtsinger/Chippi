@@ -136,6 +136,14 @@ internal sealed class NotchChrome : Canvas
         _settings.IsTabStop = lit.Button is null;
     }
 
+    /// <summary>
+    /// How tall the rail is, in DIPs from its first button to Settings: the open notch is never shorter, so no button is cut
+    /// off. Each button is 28 and 1 apart; the divider takes 7.
+    /// </summary>
+    public double RailHeight => (_buttons.Count + 1) * RailStep + DividerHeight;
+
+    internal const double RailStep = 29, DividerHeight = 7;
+
     /// <summary>The rail's buttons by name, top to bottom, and the lit one, for the tests.</summary>
     internal IReadOnlyList<string> RailNames => [.. _buttons.Select(b => b.Page.Name), "Settings"];
     internal string Title => _title.Text;

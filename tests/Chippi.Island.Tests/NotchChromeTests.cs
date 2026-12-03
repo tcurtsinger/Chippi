@@ -42,6 +42,11 @@ public sealed class NotchChromeTests
         chrome.SetPages(IslandPanelWindow.RailPages(Tiles));
         Assert.Equal(["Controls", "Now Playing", "Clipboard", "Agents", "System", "Scratchpad", "Settings"], chrome.RailNames);
 
+        // Six pages and Settings, 29 apart, and the divider: the open notch is never shorter.
+        Assert.Equal(7 * 29 + 7, chrome.RailHeight);
+        var open = IslandGeometry.NotchPanelRect(new Rect(0, 0, 1920, 1080), 1, Math.Max(120, chrome.RailHeight));
+        Assert.Equal(30 + 2 + chrome.RailHeight + 10, open.Height);
+
         chrome.Light(null);
         Assert.Equal("Controls", chrome.Title);
         Assert.Equal(["Controls"], chrome.RailButtons.Where(b => b.IsTabStop).Select(b => System.Windows.Automation.AutomationProperties.GetName(b)));
