@@ -633,6 +633,11 @@ public sealed class MenuBarOffscreenTests
         Assert.False(surface.IsOpen);
         Assert.Equal([true, false, false, false], surface.Hidden);
         Assert.Equal(0, homes);
+
+        // Warming builds the one surface the presses use, without opening it.
+        controller.WarmControlCenterAsync().GetAwaiter().GetResult();
+        Assert.Equal(1, surface.Warmed);
+        Assert.False(surface.IsOpen);
     });
 
     /// <summary>Control Center without a window: what the bar asked of it.</summary>
@@ -653,6 +658,14 @@ public sealed class MenuBarOffscreenTests
         public Chippi.Features.MacDesktop.ControlCenter.CcModel Model => _model!;
         public event Action? Shut;
         public event Action? Edit { add { } remove { } }
+
+        public int Warmed { get; private set; }
+
+        public Task WarmAsync()
+        {
+            Warmed++;
+            return Task.CompletedTask;
+        }
 
         public Task OpenAsync(nint monitor)
         {

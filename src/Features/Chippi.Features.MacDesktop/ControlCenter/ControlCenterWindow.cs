@@ -25,6 +25,9 @@ internal interface ICcSurface
     event Action? Shut;
     event Action? Edit;
     Task OpenAsync(nint monitor);
+
+    /// <summary>Builds and fills the panel without showing it, so the first press doesn't pay for it.</summary>
+    Task WarmAsync();
     void Hide(bool giveBack);
     void Close();
 }
@@ -126,6 +129,16 @@ internal sealed class ControlCenterWindow : Window, ICcSurface
         _panel.SetPalette(palette);
         _list.SetPalette(palette);
     });
+
+    public async Task WarmAsync()
+    {
+        var timer = Stopwatch.StartNew();
+        new WindowInteropHelper(this).EnsureHandle(); // the window's handle too, hidden
+        await _panel.RefreshAsync();
+        _panel.Measure(new Size(CcPlacement.Width, double.PositiveInfinity));
+        _panel.Arrange(new Rect(_panel.DesiredSize));
+        Log.Info($"Control Center: built in {timer.Elapsed.TotalMilliseconds:0} ms");
+    }
 
     /// <summary>Opens on <paramref name="monitor"/>'s display, already filled; the time it took to fill and lay out is logged.</summary>
     public async Task OpenAsync(nint monitor)

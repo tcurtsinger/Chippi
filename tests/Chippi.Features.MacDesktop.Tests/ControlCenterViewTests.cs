@@ -356,6 +356,22 @@ public sealed class ControlCenterViewTests
         string theme = light ? "light" : "dark";
         var report = new StringBuilder();
 
+        // The first press in a fresh process, after the idle warm-up built the panel: the warm-up is a new panel filled and
+        // laid out (paying for the first load), and the press refills and lays out that same panel.
+        {
+            var rig = new Rig();
+            var timer = Stopwatch.StartNew();
+            var view = new ControlCenterView(rig.Model, new CcPalette(light, true));
+            await view.RefreshAsync();
+            Lay(view);
+            double warm = timer.Elapsed.TotalMilliseconds;
+            timer.Restart();
+            await view.RefreshAsync();
+            Lay(view);
+            report.AppendLine($"idle warm-up {warm:0.0} ms, then the first press {timer.Elapsed.TotalMilliseconds:0.0} ms");
+        }
+
+
         async Task Panel(string name, Rig rig, Action<ControlCenterView>? after = null, string? list = null)
         {
             var timer = Stopwatch.StartNew();

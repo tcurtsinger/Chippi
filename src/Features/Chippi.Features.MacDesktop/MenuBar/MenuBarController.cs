@@ -77,6 +77,8 @@ internal sealed class MenuBarController : IDisposable
         _status.Start();
         _clock.Start();
         _wallpaperPoll.Start();
+        // Control Center is built once while the app sits idle, with nothing shown, so the first press is as quick as the rest.
+        _dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => _ = WarmControlCenterAsync());
         // What the Start menu calls each app ("Steam", not its window's helper program): read once, off this thread, and
         // the bar names the app in front again when it's in.
         AppNames.CatalogRead += OnCatalogRead;
@@ -586,7 +588,16 @@ internal sealed class MenuBarController : IDisposable
         _ = OpenControlCenterAsync(on);
     }
 
-    private async Task OpenControlCenterAsync(nint monitor)
+    /// <summary>Builds Control Center and fills it once, offscreen: what its first press would otherwise wait on.</summary>
+    internal async Task WarmControlCenterAsync()
+    {
+        if (_disposed)
+            return;
+        try { await Surface().WarmAsync(); }
+        catch (Exception ex) { Log.Warn("macOS shell: warming Control Center failed", ex); }
+    }
+
+    private ControlCenter.ICcSurface Surface()
     {
         if (_cc is null)
         {
@@ -599,6 +610,12 @@ internal sealed class MenuBarController : IDisposable
             _cc.Shut += () => ForEach(b => b.SetControls(false));
             _cc.Edit += () => Shell.EditControlCenter();
         }
+        return _cc;
+    }
+
+    private async Task OpenControlCenterAsync(nint monitor)
+    {
+        _cc = Surface();
         _cc.Model.OpenPage = key =>
         {
             Shell.Pressed.Set(monitor, Environment.TickCount64); // the page opens in this display's spot
