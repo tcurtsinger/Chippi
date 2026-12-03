@@ -288,9 +288,14 @@ internal sealed class AddFeaturesPage : UserControl
         _search.Text = "no-such-feature-9a845";
         if (_empty.Visibility != Visibility.Visible || ((FrameworkElement)_coming.Parent).Visibility != Visibility.Collapsed)
             throw new InvalidOperationException("Feature search did not show its empty state.");
-        _search.Text = "Uninstaller"; // Still upcoming (Phase 7); Color picker, Port manager and Cleaner are real modules.
-        if (!_coming.IsExpanded || _later.Where(item => item.Label.Visibility == Visibility.Visible).Count() != 1)
-            throw new InvalidOperationException("Feature search did not reveal the matching upcoming feature.");
+        // Any feature still coming: naming one goes stale once it ships.
+        if (_later.Count > 0)
+        {
+            var upcoming = _later[0];
+            _search.Text = upcoming.Entry.Descriptor.Name;
+            if (!_coming.IsExpanded || upcoming.Label.Visibility != Visibility.Visible)
+                throw new InvalidOperationException("Feature search did not reveal the matching upcoming feature.");
+        }
         _search.Clear();
         _coming.IsExpanded = false;
     }
