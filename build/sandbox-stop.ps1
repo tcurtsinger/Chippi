@@ -11,8 +11,15 @@ function Test-ChippiSandbox([string]$Id) {
         if ($LASTEXITCODE -ne 0) { return $null }
         $list = ($raw -join "`n") | ConvertFrom-Json
         if ($null -eq $list -or $list.PSObject.Properties.Name -notcontains 'WindowsSandboxEnvironments') { return $null }
-        $running = @($list.WindowsSandboxEnvironments) | ForEach-Object { $_ | ConvertTo-Json -Compress }
-        return [bool](@($running) -match [regex]::Escape($Id))
+        $environments = $list.WindowsSandboxEnvironments
+        if ($environments -isnot [array]) { return $null }
+        # Each entry is its id, or an object with an Id; anything else isn't a list this can read.
+        $ids = foreach ($entry in $environments) {
+            if ($entry -is [string]) { $entry }
+            elseif ($null -ne $entry -and $entry.PSObject.Properties.Name -contains 'Id' -and $entry.Id -is [string]) { $entry.Id }
+            else { return $null }
+        }
+        return @($ids) -contains $Id
     }
     catch { return $null }
 }

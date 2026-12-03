@@ -87,17 +87,8 @@ Invoke-ChippiSandbox $sandboxId {
     Get-Content -LiteralPath (Join-Path $Out 'results.json')
     $report = Get-Content -LiteralPath (Join-Path $Out 'results.json') -Raw | ConvertFrom-Json
     if ($report.error) { throw "Sandbox check failed: $($report.error); see results.json" }
-}
-$reportPath = Join-Path $Out 'results.json'
-if (($Checks | ForEach-Object { $_ -split ',' }) -contains 'arrangements') {
-    $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
-    if ($report.error -or $report.arrangements.passed -ne $true) { throw 'Arrangements Sandbox check failed; see results.json' }
-}
-if (($Checks | ForEach-Object { $_ -split ',' }) -contains 'screen-capture') {
-    $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
-    if ($report.error -or $report.screenCapture.passed -ne $true) { throw 'Screen capture Sandbox check failed; see results.json' }
-}
-if (($Checks | ForEach-Object { $_ -split ',' }) -contains 'scrolling') {
-    $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
-    if ($report.error -or $report.scrolling.passed -ne $true) { throw 'Scrolling capture Sandbox check failed; see results.json' }
+    $ran = $Checks | ForEach-Object { $_ -split ',' }
+    if ($ran -contains 'arrangements' -and $report.arrangements.passed -ne $true) { throw 'Arrangements Sandbox check failed; see results.json' }
+    if ($ran -contains 'screen-capture' -and $report.screenCapture.passed -ne $true) { throw 'Screen capture Sandbox check failed; see results.json' }
+    if ($ran -contains 'scrolling' -and $report.scrolling.passed -ne $true) { throw 'Scrolling capture Sandbox check failed; see results.json' }
 }

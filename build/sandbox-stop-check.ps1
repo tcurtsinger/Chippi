@@ -24,6 +24,12 @@ $gone = '{"WindowsSandboxEnvironments":[]}'
 $failed = @()
 function Case([string]$name, [bool]$ok) { if ($ok) { "ok   $name" } else { "FAIL $name"; $script:failed += $name } }
 
+Reset @("{`"WindowsSandboxEnvironments`":[`"$id`"]}", $gone)
+Case 'listed as a bare id, then gone' ($null -eq (Stop-ChippiSandbox $id 1) -and $script:stops -eq 1)
+
+Reset @("{`"WindowsSandboxEnvironments`":[{`"Id`":`"another`"}]}")
+Case 'another Sandbox listed: this one is gone' ($false -eq (Test-ChippiSandbox $id))
+
 Reset @($listed, $gone)
 Case 'listed, then gone after one stop' ($null -eq (Stop-ChippiSandbox $id 1) -and $script:stops -eq 1)
 
@@ -31,7 +37,7 @@ Reset @($listed)
 $result = Stop-ChippiSandbox $id 1
 Case 'still listed after three stops fails with the id' ($result -match [regex]::Escape($id) -and $script:stops -eq 3)
 
-foreach ($bad in @('', 'not json', '{}', '{"Other":[]}', 'FAIL')) {
+foreach ($bad in @('', 'not json', '{}', '{"Other":[]}', 'FAIL', '{"WindowsSandboxEnvironments":"unavailable"}', '{"WindowsSandboxEnvironments":[{"Name":"x"}]}', '{"WindowsSandboxEnvironments":[7]}')) {
     Reset @($bad)
     Case "unreadable list ('$bad') never counts as gone" ($null -eq (Test-ChippiSandbox $id) -and $null -ne (Stop-ChippiSandbox $id 1))
 }
