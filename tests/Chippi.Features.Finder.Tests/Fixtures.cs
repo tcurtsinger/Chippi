@@ -163,7 +163,16 @@ internal static class Fixture
         }
 
         public Task<FileOpResult> CopyAsync(IReadOnlyList<string> items, string folder, nint owner) => Record($"copy {string.Join("|", items)} > {folder}");
-        public Task<FileOpResult> MoveAsync(IReadOnlyList<string> items, string folder, nint owner) => Record($"move {string.Join("|", items)} > {folder}");
+        /// <summary>Holds each move until set, as the Shell's conflict question would.</summary>
+        public TaskCompletionSource? Hold { get; set; }
+
+        public async Task<FileOpResult> MoveAsync(IReadOnlyList<string> items, string folder, nint owner)
+        {
+            var result = Record($"move {string.Join("|", items)} > {folder}");
+            if (Hold is { } hold)
+                await hold.Task;
+            return await result;
+        }
         public Task<FileOpResult> RenameAsync(string item, string name, nint owner) => Record($"rename {item} > {name}");
         public Task<FileOpResult> NewFolderAsync(string folder, nint owner) => Record($"new {folder}");
         public Task<FileOpResult> RecycleAsync(IReadOnlyList<string> items, nint owner) => Record($"recycle {string.Join("|", items)}");
@@ -188,6 +197,9 @@ internal static class Fixture
             _listeners.Add(copied);
             return new Lease(() => _listeners.Remove(copied));
         }
+
+        /// <summary>Another Chippi feature (Shelf, Clipboard history) writes: like Finder's own writes, listeners don't hear it.</summary>
+        public void WriteFromChippi(ClipContent content) => Content = content;
 
         /// <summary>Another app (Explorer) copies.</summary>
         public void CopyElsewhere(ClipContent content)

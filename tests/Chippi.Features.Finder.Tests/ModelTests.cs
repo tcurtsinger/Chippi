@@ -117,7 +117,7 @@ public sealed class ModelTests
     }
 
     [Fact]
-    public async Task A_cut_pastes_as_a_move_in_any_finder_window_once()
+    public async Task A_cut_pastes_as_a_move_in_any_finder_window()
     {
         var (one, two, ops, clipboard, path) = await Cut();
         Assert.True(one.IsCut(one.Items[30]));
@@ -125,8 +125,6 @@ public sealed class ModelTests
         Assert.Equal($"move {path} > {Fixture.Documents}", ops.Calls[^1]);
         Assert.False(one.IsCut(one.Items[30]));
         Assert.Equal(0, clipboard.Listening);
-        await two.PasteAsync();
-        Assert.StartsWith("copy ", ops.Calls[^1]); // the cut moved once
     }
 
     [Fact]
@@ -147,6 +145,47 @@ public sealed class ModelTests
         await one.CopyAsync(cut: false);
         await two.PasteAsync();
         Assert.Equal($"copy {path} > {Fixture.Documents}", ops.Calls[^1]);
+    }
+
+    [Fact]
+    public async Task The_same_file_copied_from_another_chippi_feature_pastes_as_a_copy()
+    {
+        var (_, two, ops, clipboard, path) = await Cut();
+        Assert.True(clipboard.Content!.Cut);
+        clipboard.WriteFromChippi(ClipContent.FromFiles([path])); // Shelf copies the same file: no listener hears it
+        await two.PasteAsync();
+        Assert.Equal($"copy {path} > {Fixture.Documents}", ops.Calls[^1]);
+    }
+
+    [Fact]
+    public async Task A_cut_made_in_explorer_pastes_as_a_move()
+    {
+        var ops = new Fixture.FakeOps();
+        var clipboard = new Fixture.FakeClipboard();
+        var model = Fixture.Model(services: Fixture.Services(ops: ops, clipboard: clipboard));
+        await model.OpenAsync(Fixture.Documents);
+        clipboard.CopyElsewhere(ClipContent.FromFiles([@"C:\Users\Travis\Desktop\a.txt"]) with { Cut = true });
+        await model.PasteAsync();
+        Assert.Equal($@"move C:\Users\Travis\Desktop\a.txt > {Fixture.Documents}", ops.Calls.Single());
+    }
+
+    [Fact]
+    public async Task An_older_move_finishing_leaves_a_newer_cut_alone()
+    {
+        var (one, two, ops, clipboard, first) = await Cut();
+        ops.Hold = new TaskCompletionSource();
+        var paste = two.PasteAsync(); // the Shell's conflict question is open for the first cut
+        one.Click(31, false, false);
+        await one.CopyAsync(cut: true); // meanwhile the first window cuts another file
+        string second = one.Items[31].Path;
+        ops.Hold.SetResult();
+        await paste;
+        Assert.Equal($"move {first} > {Fixture.Documents}", ops.Calls[0]);
+        Assert.True(one.IsCut(one.Items[31])); // still dimmed
+        Assert.Equal([second], clipboard.Content!.Files);
+        ops.Hold = null;
+        await two.PasteAsync();
+        Assert.Equal($"move {second} > {Fixture.Documents}", ops.Calls[^1]);
     }
 
     [Fact]

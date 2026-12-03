@@ -287,6 +287,34 @@ public sealed class HubTests : IDisposable
         Assert.Equal([@"C:\a.txt"], ClipCodec.DecodeFiles(data[ClipFormat.Files]));
     }
 
+    [Fact]
+    public async Task Writing_a_cut_asks_for_a_move_as_explorer_does()
+    {
+        await _hub.WriteAsync(ClipContent.FromFiles([@"C:\a.txt"]) with { Cut = true });
+        Assert.Equal(ClipCodec.MoveEffect, _clipboard.Snapshot()[ClipFormat.DropEffect]);
+        Assert.True((await _hub.ReadAsync()).Content!.Cut);
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 2, 0, 0, 0 }, true)] // Explorer's Cut
+    [InlineData(new byte[] { 5, 0, 0, 0 }, false)] // Explorer's Copy: copy and link
+    [InlineData(new byte[] { 3, 0, 0, 0 }, false)] // copy or move: the paste copies
+    [InlineData(new byte[] { 2 }, false)] // not a DWORD
+    public async Task A_paste_reads_a_cut_only_from_a_move_effect(byte[] effect, bool cut)
+    {
+        _clipboard.Copy(@"C:\Windows\explorer.exe", (ClipFormat.Files, ClipCodec.EncodeFiles([@"C:\a.txt"])), (ClipFormat.DropEffect, effect));
+        Assert.Equal(cut, (await _hub.ReadAsync()).Content!.Cut);
+    }
+
+    [Fact]
+    public async Task A_cut_a_listener_keeps_never_moves_later()
+    {
+        using var lease = Listen();
+        _clipboard.Copy(@"C:\Windows\explorer.exe", (ClipFormat.Files, ClipCodec.EncodeFiles([@"C:\a.txt"])), (ClipFormat.DropEffect, ClipCodec.MoveEffect));
+        await SettleAsync();
+        Assert.False(Assert.Single(_copies).Content!.Cut); // history replays it as a copy
+    }
+
     // ---- Pasting ----
 
     private void CopyRich(string text, params (string, byte[])[] extra) =>

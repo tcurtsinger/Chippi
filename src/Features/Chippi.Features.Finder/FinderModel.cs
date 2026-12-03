@@ -511,20 +511,19 @@ public sealed class FinderModel : IDisposable
     }
 
     /// <summary>
-    /// Pastes files from the clipboard here: moved when they're exactly what the latest Cut in any Finder window wrote and
-    /// nothing was copied since, else copied. A move that didn't finish keeps the cut.
+    /// Pastes files from the clipboard here: moved when the clipboard says they were cut ("Preferred DropEffect" is move,
+    /// from Finder's Cut or Explorer's), else copied.
     /// </summary>
     public async Task PasteAsync()
     {
         if (Location is not { } here || _services.Clipboard is not { } clipboard)
             return;
         var read = await clipboard.ReadAsync();
-        if (read.Content?.Files is not { Count: > 0 } files)
+        if (read.Content is not { Files: { Count: > 0 } files } content)
             return;
-        bool move = _services.Cut?.Moves(files) == true;
-        var result = await TransferCoreAsync(files, here, move);
-        if (move && result?.Outcome == FileOpOutcome.Done)
-            _services.Cut?.Pasted();
+        var result = await TransferCoreAsync(files, here, content.Cut);
+        if (content.Cut && result?.Outcome == FileOpOutcome.Done && _services.Cut is { } board)
+            await board.MovedAsync(files);
     }
 
     private async Task AfterAsync(FileOpResult result, string failed, string? select)

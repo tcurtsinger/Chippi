@@ -148,6 +148,12 @@ public sealed record ClipContent
 
     public static ClipContent FromText(string text) => new() { Text = text };
 
+    /// <summary>
+    /// The files were cut: written with "Preferred DropEffect" set to move, as Explorer's Cut does, so a paste moves them.
+    /// Reported only by <see cref="IClipboardHub.ReadAsync"/>; a copy a listener gets never carries it.
+    /// </summary>
+    public bool Cut { get; init; }
+
     public static ClipContent FromFiles(IReadOnlyList<string> files) => new() { Files = files };
 
     public static ClipContent FromImage(ClipImage image) => new() { Image = image };

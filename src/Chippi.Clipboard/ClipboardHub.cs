@@ -84,7 +84,7 @@ public sealed class ClipboardHub : IClipboardHub, IDisposable
             return await _clipboard.TransactAsync(session =>
             {
                 uint seen = session.Sequence;
-                var read = Read(session, out _);
+                var read = Read(session, out _, withCut: true);
                 // A delayed-render read runs code in the source app: drop the read if the copy moved meanwhile.
                 return session.Sequence == seen ? read : new ClipRead(ClipStatus.Busy);
             }, cancel).ConfigureAwait(false);
@@ -370,7 +370,7 @@ public sealed class ClipboardHub : IClipboardHub, IDisposable
     // ---- The gate and the reader ----
 
     /// <summary>Must run inside a transaction. Markers first; no content format is touched for a private copy.</summary>
-    internal static ClipRead Read(IClipboardSession session, out ClipLimit limit)
+    internal static ClipRead Read(IClipboardSession session, out ClipLimit limit, bool withCut = false)
     {
         limit = ClipLimit.None;
         if (session.IsAvailable(ClipFormat.Exclude) || session.IsAvailable(ClipFormat.ViewerIgnore))
@@ -383,7 +383,9 @@ public sealed class ClipboardHub : IClipboardHub, IDisposable
         {
             if (files.Count > ClipLimits.Files)
                 return TooLarge(ClipLimit.Files, privacy, out limit);
-            return new ClipRead(ClipStatus.Ok, ClipContent.FromFiles(files), privacy);
+            // Only a paste asks whether the files were cut: a copy a listener keeps (history) never moves anything later.
+            bool cut = withCut && session.IsAvailable(ClipFormat.DropEffect) && ClipCodec.IsMove(session.Get(ClipFormat.DropEffect));
+            return new ClipRead(ClipStatus.Ok, ClipContent.FromFiles(files) with { Cut = cut }, privacy);
         }
         ClipRead? text = null;
         // Document apps offer a bitmap preview alongside their editable text.
@@ -431,7 +433,7 @@ public sealed class ClipboardHub : IClipboardHub, IDisposable
         if (content.Files is { Count: > 0 } files)
         {
             session.Set(ClipFormat.Files, ClipCodec.EncodeFiles(files));
-            session.Set(ClipFormat.DropEffect, ClipCodec.CopyEffect);
+            session.Set(ClipFormat.DropEffect, content.Cut ? ClipCodec.MoveEffect : ClipCodec.CopyEffect);
         }
         if (content.Image is { } image)
             session.Set(ClipFormat.Dib, ClipCodec.EncodeDib(image));
