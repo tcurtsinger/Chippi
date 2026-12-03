@@ -298,6 +298,18 @@ public partial class IslandPanelWindow : Window
             .Select(t => new NotchRailPage(t.Key, Chippi.UI.Controls.LucideIcons.Get(t.Parts[0].Spec.Icon), t.Parts[0].Spec.Name)),
     ];
 
+    /// <summary>
+    /// In the notch the shape hugs its page: the page's own height at the authored width, never more than a full page. A
+    /// page that only stretches to fill (it asks for no height of its own) gets the full page.
+    /// </summary>
+    private double NotchPageHeight()
+    {
+        Card.Height = double.NaN;
+        Card.Measure(new Size(IslandPage.Width, double.PositiveInfinity));
+        double wants = Card.DesiredSize.Height;
+        return wants is > 0 and < IslandPage.Height ? Math.Ceiling(wants) : IslandPage.Height;
+    }
+
     internal void SetNotch(bool notch)
     {
         if (notch == AtNotch)
@@ -1125,7 +1137,7 @@ public partial class IslandPanelWindow : Window
     /// </summary>
     private void Reshape(bool snap)
     {
-        Card.Height = _page is null ? _grid.HomeHeight : IslandPage.Height;
+        Card.Height = _page is null ? _grid.HomeHeight : AtNotch ? NotchPageHeight() : IslandPage.Height;
         _target = Local(PanelFor(Card.Height));
         double fit = _target.Width / IslandPage.Width;
         _cardAt = _target.TopLeft;
@@ -1221,7 +1233,8 @@ public partial class IslandPanelWindow : Window
     private void Step()
     {
         var time = _reduced ? ReducedFadeTime : _morph switch { Morph.Close => ShrinkTime, Morph.Page => PageTime, _ => AtNotch ? NotchGrowTime : GrowTime };
-        double t = Math.Min(1, _elapsed / time);
+        // In the notch, reduced motion swaps at once: no fade, as the approved design says.
+        double t = _reduced && AtNotch ? 1 : Math.Min(1, _elapsed / time);
         if (_morph == Morph.Page)
         {
             if (_drawn != _target)
