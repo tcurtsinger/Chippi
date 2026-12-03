@@ -199,6 +199,11 @@ internal sealed class MenuBarWindow : Window
     /// <summary>The island's ink, from the wallpaper under the bar's middle.</summary>
     internal BarInk IslandInk => _islandInk ?? BarInk.Light;
 
+    /// <summary>The notch at rest on the screen, in physical pixels: what the open notch grows from; null while it doesn't show.</summary>
+    public Rect? NotchOnScreen() => !_hidden && IslandAt is { } at && Bounds.Width > 0
+        ? new Rect(Bounds.X + Math.Round(at.X * Scale), Bounds.Y, Math.Round(at.Width * Scale), Math.Round(BarIsland.Tall * Scale))
+        : null;
+
     /// <summary>The notch, for the tests.</summary>
     internal BarIsland? Notch => _island.Visibility == Visibility.Visible ? _island : null;
 
@@ -368,6 +373,8 @@ internal sealed class MenuBarWindow : Window
             element.Visibility == Visibility.Visible && new Rect(element.TranslatePoint(new Point(), _root), element.RenderSize).Contains(local);
         return Over(_island) || _items.Any(i => Over(i.Item) && BarItems.OpensPage(i.Id, _states.Recording is not null));
     }
+
+    public void OpenIslandMenu() => IslandMenu();
 
     private void IslandMenu()
     {

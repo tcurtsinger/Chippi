@@ -162,6 +162,16 @@ internal sealed class MenuBarController : IDisposable
         return BarItems.Lit(_page.Page, shown, _states.Recording is not null);
     }
 
+    /// <summary>The island's menu, under the main display's notch.</summary>
+    public void OpenIslandMenu()
+    {
+        if (!_disposed && _bars.TryGetValue(DisplayCatalog.Main, out var bar))
+            bar.OpenIslandMenu();
+    }
+
+    /// <summary>The notch at rest on the main display's bar, in physical pixels; null when no bar shows it.</summary>
+    public Rect? NotchOnScreen() => !_disposed && _bars.TryGetValue(DisplayCatalog.Main, out var bar) ? bar.NotchOnScreen() : null;
+
     /// <summary>Whether a press at <paramref name="physical"/> is on the island or on an icon that opens a page.</summary>
     public bool KeepsPanel(Point physical) => !_disposed && _bars.Values.Any(b => b.KeepsPanel(physical));
 
