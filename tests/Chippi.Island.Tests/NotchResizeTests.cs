@@ -10,8 +10,10 @@ namespace Chippi.Island.Tests;
 
 /// <summary>
 /// The open notch fits its page again when the page changes its own height, as System's overview does going to CPU. The
-/// panel opens on a work area far off every screen, so nothing shows on the desktop (CI or an away session).
+/// panel opens on a work area far off every screen, so nothing shows on the desktop (CI or an away session). The CI runner has
+/// Windows' animations off, so the tests turn motion on themselves and run with the other reduced-motion tests.
 /// </summary>
+[Collection("ReducedMotion")]
 public sealed class NotchResizeTests
 {
     private static readonly MonitorArea Offscreen = new(default, new Rect(-20000, 0, 1920, 1080), new Rect(-20000, 0, 1920, 1032), 1);
@@ -25,6 +27,8 @@ public sealed class NotchResizeTests
         var body = new Border { Height = 230 };
         var spec = new IslandTileSpec("system-monitor", "System", "Activity", 50, 0, () => body) { CreateHeader = () => header };
         var panel = new IslandPanelWindow { ActivateWindow = _ => { }, IsForegroundWindow = _ => true };
+        var motion = Chippi.UI.Themes.Motion.Override;
+        Chippi.UI.Themes.Motion.Override = false;
         try
         {
             panel.Initialize();
@@ -56,7 +60,11 @@ public sealed class NotchResizeTests
             IslandWindowTests.Settle(panel);
             Assert.Equal(overview, Height(panel), 0);
         }
-        finally { panel.Close(); }
+        finally
+        {
+            panel.Close();
+            Chippi.UI.Themes.Motion.Override = motion;
+        }
     });
 
     [Fact]
@@ -65,6 +73,8 @@ public sealed class NotchResizeTests
         var body = new Border { Height = 230 };
         var spec = new IslandTileSpec("system-monitor", "System", "Activity", 50, 0, () => body);
         var panel = new IslandPanelWindow { ActivateWindow = _ => { }, IsForegroundWindow = _ => true };
+        var motion = Chippi.UI.Themes.Motion.Override;
+        Chippi.UI.Themes.Motion.Override = false;
         try
         {
             panel.Initialize();
@@ -112,7 +122,11 @@ public sealed class NotchResizeTests
             IslandWindowTests.Settle(panel);
             Assert.Equal(30 + 2 + 290 + 10, Height(panel), 0);
         }
-        finally { panel.Close(); }
+        finally
+        {
+            panel.Close();
+            Chippi.UI.Themes.Motion.Override = motion;
+        }
     });
 
     private static double Height(IslandPanelWindow panel) => ((FrameworkElement)panel.FindName("Shape")).Height;
