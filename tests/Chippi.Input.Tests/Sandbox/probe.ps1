@@ -10,12 +10,11 @@ $ErrorActionPreference = 'Stop'
 $results = 'C:\results'
 $checks = (Get-Content -LiteralPath "$results\checks.txt") -split ','
 if (($checks -contains 'snap' -or $checks -contains 'arrangements') -and -not $SnapMedium) {
-    try { & (Join-Path $PSScriptRoot 'snap-medium.ps1'); shutdown.exe /s /t 5 }
+    try { & (Join-Path $PSScriptRoot 'snap-medium.ps1') }
     catch {
         @{ checks = $checks; error = $_.ToString(); errorLocation = $_.ScriptStackTrace } | ConvertTo-Json |
             Set-Content -LiteralPath "$results\results.json" -Encoding UTF8
         Set-Content -LiteralPath "$results\done.txt" -Value 'failed'
-        shutdown.exe /s /t 5
     }
     return
 }
@@ -1008,6 +1007,5 @@ catch {
 }
 finally {
     $found | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$results\results.json" -Encoding UTF8
-    Set-Content -LiteralPath "$results\done.txt" -Value 'done'
-    shutdown.exe /s /t 5
+    Set-Content -LiteralPath "$results\done.txt" -Value 'done' # run.ps1 stops the Sandbox from the host
 }

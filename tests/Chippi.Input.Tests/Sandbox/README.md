@@ -23,7 +23,7 @@ what arrived.
    powershell -ExecutionPolicy Bypass -File tests\Chippi.Input.Tests\Sandbox\run.ps1 -App $env:TEMP\chippi-sandbox\app -Out $env:TEMP\chippi-sandbox\out -Checks radial,cost
    ```
 
-   It waits for the probe (about 2 minutes, 5 with `cost`), closes the Sandbox and prints `results.json`.
+   It waits for the probe (about 2 minutes, 5 with `cost`), stops the Sandbox from the host (`wsb stop` with its own id; the guest never shuts itself down, and its config turns vGPU off: AGENTS.md says why) and prints `results.json`.
 
 ## Checks
 

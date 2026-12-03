@@ -19,8 +19,11 @@ if ($AppUpdates -and $Tools) { throw 'Pass -AppUpdates or -Tools, not both.' }
 $guestArguments=if ($AppUpdates) { ' -AppUpdates' } elseif ($Tools) { ' -Tools' } else { '' }
 # The tools check installs nothing, so its guest has no network.
 $networking=if ($Tools) { 'Disable' } else { 'Enable' }
+# vGPU off: the guest renders in software. The owner's PC hard-hung twice (2026-12-03) as a Sandbox sharing the GPU shut
+# down; the cause isn't proven, so no config lends it the GPU. The host stops it with wsb stop below; the guest never shuts down.
 @"
 <Configuration>
+  <vGPU>Disable</vGPU>
   <Networking>$networking</Networking><ClipboardRedirection>Disable</ClipboardRedirection>
   <AudioInput>Disable</AudioInput><VideoInput>Disable</VideoInput><PrinterRedirection>Disable</PrinterRedirection>
   <MappedFolders>
@@ -33,7 +36,9 @@ $networking=if ($Tools) { 'Disable' } else { 'Enable' }
 "@ | Set-Content -LiteralPath $wsb -Encoding UTF8
 $sandboxId=[Guid]::NewGuid().ToString()
 Set-Content -LiteralPath (Join-Path $Out 'sandbox-id.txt') $sandboxId
-try {
+. (Join-Path $repo 'build/sandbox-stop.ps1')
+# Stops only the id this run made, also after a failed preflight, and fails the run if it can't confirm the Sandbox is gone.
+Invoke-ChippiSandbox $sandboxId {
     wsb start --id $sandboxId --config (Get-Content -LiteralPath $wsb -Raw)
     if ($LASTEXITCODE -ne 0) { throw 'Sandbox start failed.' }
     Start-Process -FilePath wsb.exe -ArgumentList "connect --id $sandboxId" -WindowStyle Hidden
@@ -45,9 +50,4 @@ try {
     $report=Get-Content -LiteralPath (Join-Path $Out 'results.json') -Raw | ConvertFrom-Json
     $report | ConvertTo-Json -Depth 10
     if (!$report.passed) { throw 'Admin helper Sandbox check failed.' }
-}
-finally {
-    # Stop only the UUID created by this run, including after a failed preflight.
-    wsb stop --id $sandboxId
-    if ($LASTEXITCODE -ne 0) { Write-Warning "Sandbox cleanup failed for $sandboxId" }
 }
