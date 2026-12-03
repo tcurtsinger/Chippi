@@ -74,6 +74,7 @@ public partial class IslandPanelWindow : Window
     private NowPlayingView? _nowPlaying;
     private NotchControls? _controls; // the open notch's home
     private NotchNowPlaying? _notchPlaying; // Now Playing in the open notch
+    private IDisposable? _headerTitle; // in the notch, hides a page's own title while it repeats the band
     private string? _page; // null is the grid
     private string? _returnFocusKey; // the gallery destination to focus when returning from a page
     private string? _lastPage;
@@ -796,6 +797,8 @@ public partial class IslandPanelWindow : Window
             _attached.Add(row);
             page.Children.Add(row);
             page.Children.Add(Body(Group(key)?.Parts ?? [], devices: key == SoundTile.Key));
+            if (AtNotch && !IslandTool.IsAudioPage(key))
+                _headerTitle = NotchHeader.Watch(header, row, [TileName(key), .. RailPages(_groups).Where(p => p.Key == key).Select(p => p.Name)]);
         }
         Page.Content = page;
         RefreshPageStatus();
@@ -995,6 +998,8 @@ public partial class IslandPanelWindow : Window
     // The old page's sections are let go before they are reused on another page (one parent each).
     private void Detach()
     {
+        _headerTitle?.Dispose(); // the header's title shows again, for the puck
+        _headerTitle = null;
         foreach (var panel in _attached)
             panel.Children.Clear();
         _attached.Clear();
@@ -1258,7 +1263,7 @@ public partial class IslandPanelWindow : Window
             Canvas.SetLeft(Notch, _target.X);
             Canvas.SetTop(Notch, _target.Y);
             Notch.RenderTransform = _notchScale == 1 ? Transform.Identity : new ScaleTransform(_notchScale, _notchScale);
-            Notch.Light(_page);
+            Notch.Light(_page, TileName(_page));
         }
         if (fit != _pageScale)
         {

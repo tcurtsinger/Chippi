@@ -226,6 +226,45 @@ public sealed class NotchPagesTests
     });
 
     [Fact]
+    public void APagesOwnTitleGoesWhileItRepeatsTheBandAndItsControlsStay() => WpfTestThread.Run(() =>
+    {
+        // Clipboard's header: its commands on the right and its name.
+        var pause = new Button { Content = "Pause" };
+        DockPanel.SetDock(pause, Dock.Right);
+        var title = new TextBlock { Text = "Clipboard", FontWeight = FontWeights.SemiBold };
+        var header = new DockPanel { Children = { pause, title } };
+        var row = new DockPanel { Children = { header } };
+        var watch = NotchHeader.Watch(header, row, ["Clipboard"]);
+        Assert.NotNull(watch);
+        Assert.Equal(Visibility.Collapsed, title.Visibility);
+        Assert.Equal(Visibility.Visible, pause.Visibility);
+        Assert.Equal(Visibility.Visible, row.Visibility);
+        watch!.Dispose(); // back on the puck the page names itself again
+        Assert.Equal(Visibility.Visible, title.Visibility);
+
+        // System's: a title that changes on a detail page, and a picker that shows only for several GPUs.
+        var picker = new Button { Visibility = Visibility.Collapsed };
+        var system = new TextBlock { Text = "System", FontWeight = FontWeights.SemiBold };
+        header = new DockPanel { Children = { picker, system } };
+        row = new DockPanel { Children = { header } };
+        watch = NotchHeader.Watch(header, row, ["System"]);
+        Assert.Equal(Visibility.Collapsed, row.Visibility); // nothing left on it
+        system.Text = "CPU";
+        Assert.Equal(Visibility.Visible, system.Visibility);
+        Assert.Equal(Visibility.Visible, row.Visibility);
+        system.Text = "GPU";
+        picker.Visibility = Visibility.Visible;
+        system.Text = "System";
+        Assert.Equal(Visibility.Collapsed, system.Visibility);
+        Assert.Equal(Visibility.Visible, row.Visibility); // the picker keeps it
+        watch!.Dispose();
+        Assert.Equal((Visibility.Visible, Visibility.Visible), (system.Visibility, row.Visibility));
+
+        // A header that is its own control, such as the Command bar's field, is left alone.
+        Assert.Null(NotchHeader.Watch(new TextBox(), new DockPanel(), ["Search"]));
+    });
+
+    [Fact]
     public void TheTransportCallsTheSessions() => WpfTestThread.Run(() =>
     {
         var media = new Media { Sessions = [Track()] };
