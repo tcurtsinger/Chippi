@@ -91,26 +91,27 @@ internal sealed class NotchControls : UserControl
         {
             var each = level;
             each.Slider.ValueChanged += (_, e) => Moved(each, e.NewValue);
-            // A press sets the level where it lands and a drag carries it on: one gesture, one Begin and End.
+            // A press sets the level where it lands and a drag carries it on: one gesture, one Begin and End. The Slider's
+            // own move-to-point is off: its class handler would take the press first and end the gesture at once.
             each.Slider.PreviewMouseLeftButtonDown += (_, e) =>
             {
-                if (!each.Slider.IsEnabled || !each.Slider.CaptureMouse())
+                if (!each.Slider.IsEnabled || !Pointer.Capture(each.Slider))
                     return;
                 each.Slider.Focus();
                 StartDrag(each);
-                each.Slider.Value = ValueAt(each.Slider, e.GetPosition(each.Slider).X);
+                each.Slider.Value = ValueAt(each.Slider, Pointer.X(e, each.Slider));
                 e.Handled = true;
             };
             each.Slider.PreviewMouseMove += (_, e) =>
             {
-                if (each.Dragging && each.Slider.IsMouseCaptured)
-                    each.Slider.Value = ValueAt(each.Slider, e.GetPosition(each.Slider).X);
+                if (each.Dragging && Pointer.Captured(each.Slider))
+                    each.Slider.Value = ValueAt(each.Slider, Pointer.X(e, each.Slider));
             };
             each.Slider.PreviewMouseLeftButtonUp += (_, e) =>
             {
-                if (each.Slider.IsMouseCaptured)
+                if (Pointer.Captured(each.Slider))
                 {
-                    each.Slider.ReleaseMouseCapture(); // LostMouseCapture ends the gesture
+                    Pointer.Release(each.Slider); // LostMouseCapture ends the gesture
                     e.Handled = true;
                 }
             };
@@ -218,6 +219,15 @@ internal sealed class NotchControls : UserControl
         catch (Exception ex) { Log.Warn("Island: ending a level's drag failed", ex); }
     }
 
+    /// <summary>The mouse, as a level's drag uses it. Tests stand in for it: a slider that isn't on a screen can't capture.</summary>
+    internal static class Pointer
+    {
+        public static Func<Slider, bool> Capture = slider => slider.CaptureMouse();
+        public static Func<Slider, bool> Captured = slider => slider.IsMouseCaptured;
+        public static Action<Slider> Release = slider => slider.ReleaseMouseCapture();
+        public static Func<System.Windows.Input.MouseEventArgs, Slider, double> X = (e, slider) => e.GetPosition(slider).X;
+    }
+
     private static double ValueAt(Slider slider, double x) =>
         Math.Round(Math.Clamp(slider.ActualWidth > 0 ? x / slider.ActualWidth : 0, 0, 1) * 100);
 
@@ -240,7 +250,7 @@ internal sealed class NotchControls : UserControl
             icon.SetResourceReference(LucideIcon.BrushProperty, "IslandTextSecondaryBrush");
             Slider = new Slider
             {
-                Minimum = 0, Maximum = 100, SmallChange = 5, LargeChange = 10, IsMoveToPointEnabled = true,
+                Minimum = 0, Maximum = 100, SmallChange = 5, LargeChange = 10, IsMoveToPointEnabled = false,
                 Template = PillTemplate, FocusVisualStyle = null, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0),
             };
             AutomationProperties.SetName(Slider, name);

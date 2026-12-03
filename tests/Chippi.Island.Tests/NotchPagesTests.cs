@@ -151,6 +151,44 @@ public sealed class NotchPagesTests
     });
 
     [Fact]
+    public void APressAndDragOnAPillFollowThePointerBothWaysAsOneGesture() => WpfTestThread.Run(() =>
+    {
+        var controls = new NotchControls(null);
+        int begins = 0, ends = 0;
+        var sets = new List<double>();
+        controls.SetLevels(null, new IslandTileVolume(() => 0.5, sets.Add) { Begin = () => begins++, End = () => ends++ });
+        Host(controls);
+        var slider = controls.DisplayLevel.Slider;
+        Assert.False(slider.IsMoveToPointEnabled); // its class handler would take the press first
+        double x = 0;
+        bool captured = false;
+        var (capture, isCaptured, release, at) = (NotchControls.Pointer.Capture, NotchControls.Pointer.Captured, NotchControls.Pointer.Release, NotchControls.Pointer.X);
+        NotchControls.Pointer.Capture = _ => captured = true;
+        NotchControls.Pointer.Captured = _ => captured;
+        NotchControls.Pointer.Release = s => { captured = false; s.RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0) { RoutedEvent = System.Windows.Input.Mouse.LostMouseCaptureEvent }); };
+        NotchControls.Pointer.X = (_, _) => x;
+        try
+        {
+            void Raise(RoutedEvent routed) => slider.RaiseEvent(routed == UIElement.PreviewMouseMoveEvent
+                ? new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0) { RoutedEvent = routed }
+                : new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = routed });
+            double width = slider.ActualWidth;
+            x = width * 0.6;
+            Raise(UIElement.PreviewMouseLeftButtonDownEvent);
+            Assert.Equal((1, 0), (begins, ends));
+            x = width * 0.8;
+            Raise(UIElement.PreviewMouseMoveEvent);
+            x = width * 0.3;
+            Raise(UIElement.PreviewMouseMoveEvent);
+            Assert.Equal(30, slider.Value);
+            Raise(UIElement.PreviewMouseLeftButtonUpEvent);
+            Assert.Equal((1, 1), (begins, ends));
+            Assert.Equal([0.6, 0.8, 0.3], sets);
+        }
+        finally { (NotchControls.Pointer.Capture, NotchControls.Pointer.Captured, NotchControls.Pointer.Release, NotchControls.Pointer.X) = (capture, isCaptured, release, at); }
+    });
+
+    [Fact]
     public void KeepAwakeIsLitWhileOnAndAMutedMicrophoneIsCritical() => WpfTestThread.Run(() =>
     {
         var controls = new NotchControls(null);
