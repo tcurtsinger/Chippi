@@ -43,6 +43,14 @@ internal sealed class FinderView : Grid, IFinderHost
     private readonly TextBlock _status;
     private readonly Grid _overlay = new() { Visibility = Visibility.Collapsed };
     private readonly LucideIcon _maximizeGlyph, _closeGlyph;
+    private readonly TextBox _search = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, FontSize = 13, Padding = new Thickness(0) };
+    private readonly Border _searchBox;
+    private readonly TextBlock _searchHint;
+    private readonly DispatcherTimer _typing = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly Border _scope;
+    private readonly FlatButton _scopePc, _scopeHere;
+    private readonly TextBlock _scopeHereText, _scopePcText;
+    private readonly ContentControl _tabsHost = new() { Focusable = false };
     private Body? _body;
 
     public FinderView(FinderModel model, FinderPalette palette, bool glass)
@@ -74,6 +82,7 @@ internal sealed class FinderView : Grid, IFinderHost
 
         var main = new Grid { Background = palette.Window };
         main.RowDefinitions.Add(new RowDefinition { Height = new GridLength(52) });
+        main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         main.RowDefinitions.Add(new RowDefinition());
         main.RowDefinitions.Add(new RowDefinition { Height = new GridLength(26) });
         main.RowDefinitions.Add(new RowDefinition { Height = new GridLength(24) });
@@ -112,6 +121,48 @@ internal sealed class FinderView : Grid, IFinderHost
         AutomationProperties.SetName(segmented, "View");
         SetColumn(segmented, 3);
         toolbar.Children.Add(segmented);
+
+        // Search: 200 wide, 240 and ringed while it has the keyboard; it searches as you type.
+        _searchHint = Parts.Text("Search", 13, palette.Text3);
+        _searchHint.IsHitTestVisible = false;
+        _search.Foreground = palette.Text;
+        _search.CaretBrush = palette.Text;
+        _search.FontFamily = Parts.Font;
+        AutomationProperties.SetName(_search, "Search");
+        var field = new Grid();
+        field.Children.Add(_searchHint);
+        field.Children.Add(_search);
+        var searchRow = new DockPanel();
+        var lens = Parts.Icon(LucideIcons.Search, 14, palette.Text3);
+        lens.Margin = new Thickness(0, 0, 6, 0);
+        DockPanel.SetDock(lens, System.Windows.Controls.Dock.Left);
+        searchRow.Children.Add(lens);
+        searchRow.Children.Add(field);
+        _searchBox = new Border
+        {
+            Width = 200, Height = 28, CornerRadius = new CornerRadius(7), Background = palette.Field, Padding = new Thickness(8, 0, 8, 0),
+            BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent, Child = searchRow,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0),
+            Cursor = Cursors.IBeam,
+        };
+        _searchBox.MouseLeftButtonDown += (_, e) => { _search.Focus(); e.Handled = true; };
+        WindowChrome.SetIsHitTestVisibleInChrome(_searchBox, true);
+        _search.GotKeyboardFocus += (_, _) => ShowSearchBox();
+        _search.LostKeyboardFocus += (_, _) => ShowSearchBox();
+        _search.TextChanged += (_, _) =>
+        {
+            ShowSearchBox();
+            _typing.Stop();
+            _typing.Start();
+        };
+        _typing.Tick += (_, _) =>
+        {
+            _typing.Stop();
+            _ = Model.SearchAsync(_search.Text);
+        };
+        _search.PreviewKeyDown += OnSearchKey;
+        SetColumn(_searchBox, 2);
+        toolbar.Children.Add(_searchBox);
         var more = Chrome(Parts.Button(Parts.Icon(LucideIcons.Ellipsis, 16, palette.Text2), "More", 30, 28, 6, palette.Hover, () => { }));
         more.Margin = new Thickness(6, 0, 0, 0);
         more.Click += (_, _) =>
@@ -140,16 +191,41 @@ internal sealed class FinderView : Grid, IFinderHost
         toolbar.Children.Add(captions);
         main.Children.Add(toolbar);
 
+        // ----- Tabs and the search's scope, under the toolbar -----
+        _scopePcText = Parts.Text("This PC", 12, palette.Text2, FontWeights.SemiBold);
+        _scopePc = Parts.Button(_scopePcText, "This PC", double.NaN, 22, 5, palette.Hover, () => _ = Model.SearchAsync(_search.Text, thisPc: true));
+        _scopeHereText = Parts.Text("", 12, palette.Text2, FontWeights.SemiBold);
+        _scopeHere = Parts.Button(_scopeHereText, "This folder", double.NaN, 22, 5, palette.Hover, () => _ = Model.SearchAsync(_search.Text, thisPc: false));
+        foreach (var pill in new[] { _scopePc, _scopeHere })
+        {
+            ((TextBlock)pill.Content).Margin = new Thickness(8, 0, 8, 0);
+            pill.Margin = new Thickness(6, 0, 0, 0);
+            pill.OnBrush = palette.Sel;
+        }
+        var scopeRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var scopeLabel = Parts.Text("Search:", 12, palette.Text2);
+        scopeLabel.VerticalAlignment = VerticalAlignment.Center;
+        scopeRow.Children.Add(scopeLabel);
+        scopeRow.Children.Add(_scopePc);
+        scopeRow.Children.Add(_scopeHere);
+        _scope = new Border { BorderBrush = palette.Line, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(14, 6, 14, 6), Child = scopeRow, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetName(_scope, "Search scope");
+        var under = new StackPanel();
+        under.Children.Add(_tabsHost);
+        under.Children.Add(_scope);
+        SetRow(under, 1);
+        main.Children.Add(under);
+
         // ----- The view, the path bar and the status line -----
-        SetRow(_bodyHost, 1);
+        SetRow(_bodyHost, 2);
         main.Children.Add(_bodyHost);
         var path = new Border { BorderBrush = palette.Line, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(12, 0, 12, 0), Child = _path, ClipToBounds = true };
-        SetRow(path, 2);
+        SetRow(path, 3);
         main.Children.Add(path);
         _status = Parts.Text("", 11, palette.Text3);
         _status.HorizontalAlignment = HorizontalAlignment.Center;
         var status = new Border { BorderBrush = palette.Line, BorderThickness = new Thickness(0, 1, 0, 0), Child = _status };
-        SetRow(status, 3);
+        SetRow(status, 4);
         main.Children.Add(status);
 
         SetColumnSpan(_overlay, 2);
@@ -199,6 +275,61 @@ internal sealed class FinderView : Grid, IFinderHost
 
     internal string StatusText => _status.Text;
 
+    /// <summary>The window's own keys (its tabs'), asked first.</summary>
+    public Func<Key, ModifierKeys, bool>? WindowKey { get; set; }
+
+    /// <summary>The search field, for the tests.</summary>
+    internal TextBox SearchField => _search;
+
+    /// <summary>Whether the scope bar shows, and which scope is lit, for the tests.</summary>
+    internal (bool Shown, bool ThisPc) Scope => (_scope.Visibility == Visibility.Visible, _scopePc.On);
+
+    /// <summary>Where the window's tab strip goes, under the toolbar; set by the tabs.</summary>
+    internal ContentControl TabsHost => _tabsHost;
+
+    /// <summary>The search box: wider and ringed while it has the keyboard; its hint only while it's empty.</summary>
+    private void ShowSearchBox()
+    {
+        bool on = _search.IsKeyboardFocused;
+        _searchBox.Width = on || _search.Text.Length > 0 ? 240 : 200;
+        _searchBox.BorderBrush = on ? Palette.Sel : Brushes.Transparent;
+        _searchHint.Visibility = _search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Ctrl+F: the search field takes the keyboard, its text selected.</summary>
+    public void FocusSearch()
+    {
+        _search.Focus();
+        _search.SelectAll();
+    }
+
+    private void OnSearchKey(object sender, KeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case System.Windows.Input.Key.Escape:
+                // Esc ends the search and goes back to the folder.
+                _typing.Stop();
+                _search.Text = "";
+                _ = Model.EndSearchAsync();
+                Focus();
+                e.Handled = true;
+                break;
+            case System.Windows.Input.Key.Enter:
+                _typing.Stop();
+                _ = Model.SearchAsync(_search.Text);
+                e.Handled = true;
+                break;
+            case System.Windows.Input.Key.Down:
+                // Into the results.
+                Focus();
+                if (Model.Items.Count > 0 && Model.Focus < 0)
+                    Model.Click(0, false, false);
+                e.Handled = true;
+                break;
+        }
+    }
+
     /// <summary>The maximize glyph turns to Restore while maximized.</summary>
     public void ShowMaximized(bool maximized)
     {
@@ -226,6 +357,14 @@ internal sealed class FinderView : Grid, IFinderHost
     private void OnChanged()
     {
         _title.Text = Model.Title;
+        _scope.Visibility = Model.Query is null ? Visibility.Collapsed : Visibility.Visible;
+        _scopePc.On = Model.SearchesThisPc;
+        _scopeHere.On = !Model.SearchesThisPc;
+        _scopeHereText.Text = "\u201C" + Model.Title + "\u201D";
+        _scopePcText.Foreground = Model.SearchesThisPc ? Palette.OnSel : Palette.Text2;
+        _scopeHereText.Foreground = Model.SearchesThisPc ? Palette.Text2 : Palette.OnSel;
+        if (Model.Query is null && _search.Text.Length > 0 && !_search.IsKeyboardFocused)
+            _search.Text = ""; // the search ended by going somewhere
         _back.IsEnabled = Model.History.CanGoBack;
         _forward.IsEnabled = Model.History.CanGoForward;
         foreach (var (view, segment) in _segments)
@@ -321,6 +460,8 @@ internal sealed class FinderView : Grid, IFinderHost
     public bool Key(Key key, ModifierKeys modifiers)
     {
         bool ctrl = (modifiers & ModifierKeys.Control) != 0, shift = (modifiers & ModifierKeys.Shift) != 0, alt = (modifiers & ModifierKeys.Alt) != 0;
+        if (WindowKey?.Invoke(key, modifiers) == true)
+            return true;
         switch (key)
         {
             case System.Windows.Input.Key.Left when alt:
@@ -342,6 +483,13 @@ internal sealed class FinderView : Grid, IFinderHost
                 return true;
             case System.Windows.Input.Key.Escape when QuickLook is { Shown: true } look:
                 look.Hide();
+                return true;
+            case System.Windows.Input.Key.Escape when Model.Query is not null:
+                _search.Text = "";
+                _ = Model.EndSearchAsync();
+                return true;
+            case System.Windows.Input.Key.F when ctrl:
+                FocusSearch();
                 return true;
             case System.Windows.Input.Key.Enter:
             case System.Windows.Input.Key.F2:

@@ -52,6 +52,8 @@ public static class Program
                 catch (Exception ex) { Log.Warn("Uninstall: restoring the default mic failed", ex); }
                 // The Mac-style desktop's hidden taskbar comes back, with the user's own auto-hide setting.
                 Chippi.Features.MacDesktop.Shell.TaskbarTakeover.Restore();
+                // Folders open in Explorer again (Open folders in Finder).
+                Chippi.Features.Finder.Shell.FolderTakeover.Restore();
             })
             .Run();
 
@@ -61,7 +63,10 @@ public static class Program
         // verb and turns the Mac-style desktop off. Dev profiles never touch the real taskbar.
         if (Environment.GetCommandLineArgs().Contains("--" + Chippi.Features.MacDesktop.MacDesktopModule.RestoreVerb, StringComparer.OrdinalIgnoreCase)
             && string.IsNullOrWhiteSpace(ExplorerRegistration.EnvironmentProfile()))
+        {
             Chippi.Features.MacDesktop.Shell.TaskbarTakeover.Restore();
+            Chippi.Features.Finder.Shell.FolderTakeover.Restore();
+        }
 
         var startup = Notifications.ToastStartup.Prepare(Environment.GetCommandLineArgs()[1..]);
         if (startup.Exit) return startup.ExitCode;

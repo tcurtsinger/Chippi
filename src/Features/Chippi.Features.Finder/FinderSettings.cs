@@ -42,6 +42,12 @@ public sealed record FinderSettings
 
     public bool ShowHidden { get; init; }
 
+    /// <summary>Open folders in Finder (Settings › macOS shell): folders opened with Windows open here. Off by default.</summary>
+    public bool OpensFolders { get; init; }
+
+    /// <summary>The Finder shortcut (Settings › Shortcuts): opens a Finder window. Unset by default.</summary>
+    public Chippi.Core.Shortcuts.KeyShortcut? Shortcut { get; init; }
+
     public ViewMode ViewOf(string folder) =>
         Views.LastOrDefault(v => Sidebar.Same(v.Folder, folder))?.View ?? DefaultView;
 

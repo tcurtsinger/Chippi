@@ -220,6 +220,11 @@ public static class Probe
         return
     }
 
+    if ($checks -contains 'folders') {
+        $found.folders = & (Join-Path $PSScriptRoot 'folders.ps1')
+        return
+    }
+
     if ($checks -contains 'snap') {
         $found.snap = & (Join-Path $PSScriptRoot 'snap.ps1')
         return
