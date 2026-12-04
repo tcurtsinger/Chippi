@@ -107,7 +107,7 @@ public sealed class LaunchpadTests
     {
         var keys = new Chippi.Core.Shortcuts.KeyShortcut(Chippi.Core.Shortcuts.ShortcutModifiers.Control | Chippi.Core.Shortcuts.ShortcutModifiers.Alt, 0x4C);
         var registrar = new Registrar();
-        var settings = new MemorySettings { Value = new MacDesktopSettings { Style = DesktopStyle.Windows, MenuBar = false, Dock = false, LaunchpadShortcut = keys } };
+        var settings = new MemorySettings { Value = new MacDesktopSettings { Style = DesktopStyle.Windows, MenuBar = false, Dock = false, LaunchpadShortcut = keys, ForceQuitShortcut = null } };
         var module = new MacDesktopModule(canTakeTaskbar: () => false);
         module.StartAsync(new Chippi.Core.Modules.ModuleContext(MacDesktopModule.Id, settings, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
             new Chippi.Core.Island.IslandActivityHub().CreatePublisher(MacDesktopModule.Id), new Ui())
