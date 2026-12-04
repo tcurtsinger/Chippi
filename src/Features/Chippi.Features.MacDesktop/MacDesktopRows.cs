@@ -32,6 +32,8 @@ public sealed class MacDesktopRows : UserControl
     private readonly Card _items = new(), _tiles = new();
     private readonly Button _add = new() { VerticalAlignment = VerticalAlignment.Center }, _addTile = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly FrameworkElement _surfaces, _barRows, _tileRows, _dockRows;
+    private readonly ToggleButton _folders = Switch("Open folders in Finder");
+    private readonly FrameworkElement? _foldersRow;
     private string _itemsKey = "", _tilesKey = "";
     private bool _updating, _shownAsOn;
 
@@ -45,10 +47,19 @@ public sealed class MacDesktopRows : UserControl
         _error.SetResourceReference(StyleProperty, "CaptionTextStyle");
         _error.SetResourceReference(TextBlock.ForegroundProperty, "WarningTextBrush");
 
-        _surfaces = SettingsLayout.Card(
+        var surfaces = new List<FrameworkElement>
+        {
             SettingsLayout.Row("Menu bar", _menuBar),
             SettingsLayout.Row("Dock", _dock),
-            SettingsLayout.Row("Island", _island));
+            SettingsLayout.Row("Island", _island),
+        };
+        if (module.FinderFolders is { } folders)
+        {
+            surfaces.Add(_foldersRow = SettingsLayout.Row(folders.Name, _folders));
+            _folders.Checked += (_, _) => SetFolders(true);
+            _folders.Unchecked += (_, _) => SetFolders(false);
+        }
+        _surfaces = SettingsLayout.Card([.. surfaces]);
         _surfaces.Margin = new Thickness(0, 8, 0, 0);
         AddButton(_add, "Add item");
         _add.Click += (_, _) => AddMenu();
@@ -90,8 +101,19 @@ public sealed class MacDesktopRows : UserControl
         _position.SelectionChanged += (_, _) => Save(s => s with { DockPosition = (DockEdge)Math.Max(0, _position.SelectedIndex) });
         _size.ValueChanged += (_, _) => Save(s => s with { MagnifiedSize = (int)Math.Round(_size.Value) });
 
-        Loaded += (_, _) => { module.Changed += Refresh; Refresh(); };
-        Unloaded += (_, _) => module.Changed -= Refresh;
+        Loaded += (_, _) =>
+        {
+            module.Changed += Refresh;
+            if (module.FinderFolders is { } folders)
+                folders.Changed += Refresh;
+            Refresh();
+        };
+        Unloaded += (_, _) =>
+        {
+            module.Changed -= Refresh;
+            if (module.FinderFolders is { } folders)
+                folders.Changed -= Refresh;
+        };
         Refresh();
     }
 
@@ -130,6 +152,18 @@ public sealed class MacDesktopRows : UserControl
         Refresh();
     }
 
+    private void SetFolders(bool on)
+    {
+        if (_updating || _module.FinderFolders is not { } folders)
+            return;
+        if (folders.Set(on) is { } failed)
+        {
+            _error.Text = failed;
+            _error.Visibility = Visibility.Visible;
+        }
+        Refresh();
+    }
+
     private void Refresh()
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(Refresh); return; }
@@ -141,6 +175,11 @@ public sealed class MacDesktopRows : UserControl
             Set(_menuBar, s.MenuBar);
             Set(_dock, s.Dock);
             Set(_island, s.Island);
+            if (_module.FinderFolders is { } folders && _foldersRow is not null)
+            {
+                Set(_folders, folders.On);
+                _foldersRow.Visibility = folders.Shown ? Visibility.Visible : Visibility.Collapsed;
+            }
             _island.IsEnabled = s.MenuBar; // the island is in the menu bar
             Set(_magnify, s.Magnify);
             _hide.SelectedIndex = (int)s.DockHide;

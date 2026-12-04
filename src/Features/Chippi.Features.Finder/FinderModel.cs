@@ -41,6 +41,9 @@ public sealed record FinderServices(IPlaces Places, IThumbnails Thumbnails, IKin
 
     /// <summary>Watches the folder that shows, so changes from anywhere refresh it.</summary>
     public bool Watch { get; init; }
+
+    /// <summary>Search by name: Windows Search's index; tests stand in for it.</summary>
+    public IFinderSearch Search { get; init; } = new WindowsSearch();
 }
 
 /// <summary>
@@ -176,12 +179,78 @@ public sealed class FinderModel : IDisposable
         await LoadAsync(folder, select: null);
     }
 
-    public Task ReloadAsync() => Location is { } here ? LoadAsync(here, select: null, keep: true) : Task.CompletedTask;
+    public Task ReloadAsync() => Query is { } query ? SearchAsync(query)
+        : Location is { } here ? LoadAsync(here, select: null, keep: true) : Task.CompletedTask;
+
+    // ----- Search -----
+
+    private CancellationTokenSource? _searching;
+
+    /// <summary>What's searched for, while the window shows a search's results instead of its folder.</summary>
+    public string? Query { get; private set; }
+
+    /// <summary>The search covers This PC; otherwise the folder and below it.</summary>
+    public bool SearchesThisPc { get; private set; }
+
+    /// <summary>
+    /// Shows the items whose names contain <paramref name="text"/>, in this folder and below or across This PC
+    /// (<paramref name="thisPc"/>, else as the last search did), sorted as the folder is. Empty text ends the search.
+    /// </summary>
+    public async Task SearchAsync(string text, bool? thisPc = null)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            await EndSearchAsync();
+            return;
+        }
+        if (thisPc is { } scope)
+            SearchesThisPc = scope;
+        Query = text;
+        _reading?.Cancel();
+        _searching?.Cancel();
+        var cancel = _searching = new CancellationTokenSource();
+        Loading = true;
+        Changed?.Invoke(); // the scope bar shows at once
+        SearchResult result;
+        try { result = await _services.Search.SearchAsync(text, SearchesThisPc ? null : Location, cancel.Token); }
+        catch (OperationCanceledException) { return; }
+        if (cancel.IsCancellationRequested || Query != text)
+            return;
+        Loading = false;
+        Error = result.Error;
+        Notice = null;
+        Free = null;
+        _items = FinderSort.Sort(result.Items, Settings.SortBy, Settings.SortAscending, Kind);
+        _selected.Clear();
+        Focus = _anchor = -1;
+        Renaming = null;
+        Changed?.Invoke();
+        SelectionChanged?.Invoke();
+    }
+
+    /// <summary>Back to the folder the search started in.</summary>
+    public async Task EndSearchAsync()
+    {
+        if (Query is null)
+            return;
+        Query = null;
+        _searching?.Cancel();
+        if (Location is { } here)
+            await LoadAsync(here, select: null);
+        else
+            Changed?.Invoke();
+    }
 
     private async Task LoadAsync(string folder, string? select, bool keep = false)
     {
         _reading?.Cancel();
         var cancel = _reading = new CancellationTokenSource();
+        if (!keep)
+        {
+            // Going somewhere ends a search.
+            Query = null;
+            _searching?.Cancel();
+        }
         var kept = keep ? _selected.Select(s => s.Path).ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
         Loading = true;
         FolderListing listing;
@@ -602,6 +671,7 @@ public sealed class FinderModel : IDisposable
         if (_services.Cut is { } cut)
             cut.Changed -= OnCut;
         _reading?.Cancel();
+        _searching?.Cancel();
         _watcher?.Dispose();
         _reload?.Dispose();
     }
