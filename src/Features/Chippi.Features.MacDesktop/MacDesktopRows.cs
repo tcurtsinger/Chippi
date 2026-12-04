@@ -50,6 +50,7 @@ public sealed class MacDesktopRows : UserControl
     private readonly ShortcutSetting? _spotlightKeys;
     private readonly FrameworkElement? _spotlightRows;
     private readonly ShortcutSetting _missionKeys;
+    private readonly ShortcutSetting _forceQuitKeys;
     private readonly ToggleButton _desktops = Switch("Desktops row"), _cornerCtrl = Switch("Only with Ctrl held");
     private readonly ComboBox _cornerDisplay = SettingsLayout.Combo([]);
     private readonly ComboBox[] _corners = [.. Enum.GetValues<Corner>().Select(_ => SettingsLayout.Combo([.. CornerNames]))];
@@ -152,6 +153,7 @@ public sealed class MacDesktopRows : UserControl
             _modes.Unchecked += (_, _) => SetSpotlight(spotlight.Modes, false);
         }
         _missionKeys = new ShortcutSetting("Mission Control", module.EditMissionShortcut);
+        _forceQuitKeys = new ShortcutSetting("Force Quit", module.EditForceQuitShortcut);
         AutomationProperties.SetName(_cornerDisplay, "Display");
         AutomationProperties.SetName(_cornerDelay, "Delay");
         _missionRows = new StackPanel
@@ -168,6 +170,9 @@ public sealed class MacDesktopRows : UserControl
                     CornerGrid(),
                     SettingsLayout.Row("Delay", _cornerDelay),
                     SettingsLayout.Row("Only with Ctrl held", _cornerCtrl)),
+                SettingsLayout.Section("Force Quit"),
+                SettingsLayout.Card(
+                    SettingsLayout.Row("Shortcut", _forceQuitKeys)),
             },
         };
         Hook(_desktops, on => s => s with { MissionDesktops = on });
@@ -704,6 +709,7 @@ public sealed class MacDesktopRows : UserControl
     private void RefreshCorners(MacDesktopSettings s)
     {
         _missionKeys.Show(s.MissionShortcut, _module.MissionShortcutError);
+        _forceQuitKeys.Show(s.ForceQuitShortcut, _module.ForceQuitShortcutError);
         Set(_desktops, s.MissionDesktops);
         Set(_cornerCtrl, s.CornerCtrl);
         int delay = Array.IndexOf(CornerDelays, s.CornerDelay);

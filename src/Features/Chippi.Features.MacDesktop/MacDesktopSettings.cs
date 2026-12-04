@@ -107,6 +107,9 @@ public sealed record MacDesktopSettings
     /// <summary>Mission Control's shortcut; none until the user sets one.</summary>
     public Chippi.Core.Shortcuts.KeyShortcut? MissionShortcut { get; init; }
 
+    /// <summary>Force Quit's shortcut: Ctrl+Alt+Esc until the user changes or removes it (null).</summary>
+    public Chippi.Core.Shortcuts.KeyShortcut? ForceQuitShortcut { get; init; } = new(Chippi.Core.Shortcuts.ShortcutModifiers.Control | Chippi.Core.Shortcuts.ShortcutModifiers.Alt, Chippi.Core.Shortcuts.KeyShortcut.Escape);
+
     /// <summary>The names of Windows' virtual desktops along Mission Control's top.</summary>
     public bool MissionDesktops { get; init; } = true;
 
@@ -183,7 +186,7 @@ public sealed record MacDesktopSettings
         && (ControlTiles ?? []).SequenceEqual(other.ControlTiles ?? []) && (ControlTiles is null) == (other.ControlTiles is null)
         && (LaunchpadOrder ?? []).SequenceEqual(other.LaunchpadOrder ?? []) && (LaunchpadOrder is null) == (other.LaunchpadOrder is null)
         && LaunchpadTile == other.LaunchpadTile && Equals(LaunchpadShortcut, other.LaunchpadShortcut)
-        && Equals(MissionShortcut, other.MissionShortcut) && MissionDesktops == other.MissionDesktops && CornerDelay == other.CornerDelay
+        && Equals(MissionShortcut, other.MissionShortcut) && Equals(ForceQuitShortcut, other.ForceQuitShortcut) && MissionDesktops == other.MissionDesktops && CornerDelay == other.CornerDelay
         && CornerCtrl == other.CornerCtrl
         && (HotCorners ?? new Dictionary<string, CornerSet>()).OrderBy(p => p.Key, StringComparer.Ordinal).SequenceEqual((other.HotCorners ?? new Dictionary<string, CornerSet>()).OrderBy(p => p.Key, StringComparer.Ordinal));
 

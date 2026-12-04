@@ -21,6 +21,12 @@ public interface IAdminHelper
     Task<AdminPortResult> StopServiceAsync(string serviceName, AdminEndpoint endpoint, CancellationToken ct = default);
 
     /// <summary>
+    /// Force Quit: TerminateProcess on the one process confirmed, through the helper (one prompt; the session stays open briefly, as for
+    /// ports). Refused (Kept or Changed) unless its PID, start time and image path all still match and it isn't protected.
+    /// </summary>
+    Task<AdminPortResult> EndAppAsync(AdminApp app, CancellationToken ct = default) => Task.FromResult(new AdminPortResult(AdminPortVerb.End, AdminPortState.NeedsAdmin));
+
+    /// <summary>
     /// Read-only: what the Cleaner's rule would delete in each category (files over a day old). The first call of a flow shows the one UAC
     /// prompt; the session then stays open for <see cref="CleanCategoriesAsync"/>. A declined prompt answers NeedsAdmin for every name.
     /// </summary>

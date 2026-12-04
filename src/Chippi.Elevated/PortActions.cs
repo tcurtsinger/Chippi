@@ -42,7 +42,7 @@ public sealed class PortActions(IPortSystem system, IReadOnlyCollection<int> pro
 {
     public const string ChangedReason = "Changed since the scan", ProtectedReason = "Protected process", SharedReason = "Shared Windows service",
         CoreServiceReason = "Core Windows service", NotServiceReason = "Not a running service", NoWindowReason = "No window",
-        ServiceHostReason = "Service", FailedReason = "Admin helper failed";
+        ServiceHostReason = "Service", FailedReason = "Admin helper failed", AppChangedReason = "Changed";
     internal const int DependentServicesRunning = 1051, ServiceNotActive = 1062, NoWindowError = 1400;
     internal const uint ServiceAcceptsStop = 1, ServiceRunning = 4, Win32ServiceTypes = 0x30;
 
@@ -72,6 +72,7 @@ public sealed class PortActions(IPortSystem system, IReadOnlyCollection<int> pro
 
     internal AdminReply Run(AdminRequest r)
     {
+        if (Messages.RequestAllowed(r) && Messages.IsAppVerb(r.Verb)) return EndApp(r);
         if (!Messages.RequestAllowed(r) || !Messages.IsPortVerb(r.Verb)) return Reply(r, Messages.PortFailed, "Invalid request");
         int pid = r.Pid!.Value;
         if (pid is 0 or 4 || protectedPids.Contains(pid)) return Reply(r, Messages.PortKept, ProtectedReason);
@@ -94,6 +95,27 @@ public sealed class PortActions(IPortSystem system, IReadOnlyCollection<int> pro
             Messages.EndProcess => Native(r, system.Terminate(pid, r.StartTime!.Value)),
             _ => Stop(r, entry, pid),
         };
+    }
+
+    /// <summary>
+    /// Force Quit's EndApp: the one process the owner confirmed, by PID, start time and full image path, all three read again here. Never PID 0
+    /// or 4, the helper, Chippi, a protected or unreadable process, a name on <see cref="ProtectedNames"/>, or a process hosting a service.
+    /// TerminateProcess then runs on a handle whose start time is checked once more, so a PID reused in between is never ended.
+    /// </summary>
+    private AdminReply EndApp(AdminRequest r)
+    {
+        int pid = r.Pid!.Value;
+        if (pid is 0 or 4 || protectedPids.Contains(pid)) return Reply(r, Messages.PortKept, ProtectedReason);
+        var process = system.Identify(pid);
+        if (process is null) return Reply(r, Messages.PortGone);
+        if (process.Unreadable || process.Protected) return Reply(r, Messages.PortKept, ProtectedReason);
+        if (process.StartTime != r.StartTime || process.Path is null
+            || !string.Equals(Path.GetFullPath(process.Path), Path.GetFullPath(r.ImagePath!), StringComparison.OrdinalIgnoreCase))
+            return Reply(r, Messages.PortChanged, AppChangedReason);
+        if (IsProtected(process, forService: false)) return Reply(r, Messages.PortKept, ProtectedReason);
+        if (system.RunningServices().Any(s => s.Pid == pid)) return Reply(r, Messages.PortKept, ServiceHostReason);
+        var reply = Native(r, system.Terminate(pid, r.StartTime!.Value));
+        return reply.State == Messages.PortChanged ? reply with { Reason = AppChangedReason } : reply;
     }
 
     private bool IsProtected(ProcessIdentity process, bool forService)

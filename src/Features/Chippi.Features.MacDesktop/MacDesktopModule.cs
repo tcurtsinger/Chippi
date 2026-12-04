@@ -222,6 +222,8 @@ public sealed class MacDesktopModule : IFeatureModule
         _shell.System = Chippi.Features.MacDesktop.ControlCenter.CcSystem.For(devProfile: !_canTakeTaskbar());
         _shell.EditControlCenter = () => context.OpenSettingsPage("module:" + Id);
         _shell.MissionControl = () => ToggleMission();
+        _shell.ForceQuit = () => ToggleForceQuit();
+        _shell.ForceQuitKeys = () => _forceQuitKey?.Held?.ToString();
         // A dev profile or a test never touches the real taskbar, not even to give it back.
         _takeover = _canTakeTaskbar() ? new TaskbarTakeover(_taskbars(), new TaskbarJournal(TaskbarJournal.DefaultPath)) : null;
         _events = new ShellEvents();
@@ -237,6 +239,7 @@ public sealed class MacDesktopModule : IFeatureModule
         });
         StartLaunchpad(context);
         StartMission(context);
+        StartForceQuit(context);
         context.Ui.AddCommands(() =>
         [
             .. (Settings.IsMac ? new[] { new ChippiCommand(MissionCommand, "Mission Control", nameof(LucideIcons.LayoutPanelLeft), () =>
@@ -244,6 +247,11 @@ public sealed class MacDesktopModule : IFeatureModule
                 ToggleMission();
                 return Task.CompletedTask;
             }) { Words = "windows expose overview spaces desktops all", Detail = "macOS shell" } } : []),
+            .. (Settings.IsMac ? new[] { new ChippiCommand(ForceQuitCommand, "Force Quit", nameof(LucideIcons.CircleAlert), () =>
+            {
+                ToggleForceQuit();
+                return Task.CompletedTask;
+            }) { Words = "end kill frozen hung not responding app", Detail = "macOS shell" } } : []),
             .. (Settings.IsMac ? new[] { new ChippiCommand(LaunchpadCommand, "Launchpad", nameof(LucideIcons.LayoutGrid), () =>
             {
                 ToggleLaunchpad();
@@ -410,6 +418,7 @@ public sealed class MacDesktopModule : IFeatureModule
         }
         _launchpadKey?.Sync();
         _missionKey?.Sync();
+        _forceQuitKey?.Sync();
         _corners?.Apply(Settings);
     }
 
@@ -477,6 +486,40 @@ public sealed class MacDesktopModule : IFeatureModule
     public void EditLaunchpadShortcut() => _context?.EditShortcut("Launchpad");
 
     internal void RaiseChanged() => Changed?.Invoke();
+
+    // ----- Force Quit -----
+
+    /// <summary>Force Quit's command (Search, the Radial menu).</summary>
+    public const string ForceQuitCommand = "mac-desktop/force-quit";
+
+    private ForceQuit.ForceQuitModel? _forceQuit;
+    private ForceQuit.ForceQuitWindow? _forceQuitWindow;
+    private ShellShortcut? _forceQuitKey;
+
+    /// <summary>Why Force Quit's shortcut isn't active, or null.</summary>
+    public string? ForceQuitShortcutError => _forceQuitKey?.Error;
+
+    /// <summary>Whether Force Quit's chord is registered (tests).</summary>
+    internal KeyShortcut? ForceQuitHeld => _forceQuitKey?.Held;
+
+    private void StartForceQuit(ModuleContext context)
+    {
+        _forceQuit = new ForceQuit.ForceQuitModel(new ForceQuit.WindowsForceQuitPc(), () => context.Admin);
+        _forceQuitKey = new ShellShortcut(this, "Force Quit", s => s.ForceQuitShortcut, (s, keys) => s with { ForceQuitShortcut = keys }, () => ToggleForceQuit());
+        _forceQuitKey.Start(context, nameof(LucideIcons.CircleAlert));
+    }
+
+    /// <summary>Opens Force Quit on the pointer's display, or closes it when it shows.</summary>
+    public void ToggleForceQuit()
+    {
+        if (_forceQuit is not { } model || _shell is null || !Settings.IsMac)
+            return;
+        _forceQuitWindow ??= new ForceQuit.ForceQuitWindow(model, async (path, pixels) => await Chippi.UI.Controls.AppIcon.LoadFittedAsync(path, pixels));
+        _forceQuitWindow.Toggle(_forceQuitKey?.Held?.ToString());
+    }
+
+    /// <summary>Settings › Shortcuts with Force Quit's row open.</summary>
+    public void EditForceQuitShortcut() => _context?.EditShortcut("Force Quit");
 
     // ----- Mission Control and hot corners -----
 
@@ -571,6 +614,11 @@ public sealed class MacDesktopModule : IFeatureModule
         _missionWindow = null;
         _missionKey?.Dispose();
         _missionKey = null;
+        _forceQuitKey?.Dispose();
+        _forceQuitKey = null;
+        _forceQuitWindow?.Close();
+        _forceQuitWindow = null;
+        _forceQuit = null;
         _mission = null;
         _corners?.Dispose();
         _corners = null;

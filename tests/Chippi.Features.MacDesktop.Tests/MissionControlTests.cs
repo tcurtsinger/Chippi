@@ -301,7 +301,7 @@ public sealed class MissionControlTests
     {
         var keys = new Chippi.Core.Shortcuts.KeyShortcut(Chippi.Core.Shortcuts.ShortcutModifiers.Control | Chippi.Core.Shortcuts.ShortcutModifiers.Alt, 0x4D);
         var registrar = new LaunchpadTests.Registrar();
-        var settings = new LaunchpadTests.MemorySettings { Value = new MacDesktopSettings { Style = DesktopStyle.Windows, MenuBar = false, Dock = false, MissionShortcut = keys } };
+        var settings = new LaunchpadTests.MemorySettings { Value = new MacDesktopSettings { Style = DesktopStyle.Windows, MenuBar = false, Dock = false, MissionShortcut = keys, ForceQuitShortcut = null } };
         var module = new MacDesktopModule(canTakeTaskbar: () => false);
         module.StartAsync(new Chippi.Core.Modules.ModuleContext(MacDesktopModule.Id, settings, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
             new Chippi.Core.Island.IslandActivityHub().CreatePublisher(MacDesktopModule.Id), new LaunchpadTests.Ui())

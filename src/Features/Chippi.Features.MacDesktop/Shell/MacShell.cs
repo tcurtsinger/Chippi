@@ -63,6 +63,12 @@ internal sealed class MacShell(ModuleContext context, IslandActivityHub? activit
     /// <summary>Opens Mission Control on the pointer's display (the Desktop menu); set by the module.</summary>
     public Action MissionControl { get; set; } = () => { };
 
+    /// <summary>Opens Force Quit (the Chippi menu).</summary>
+    public Action ForceQuit { get; set; } = () => { };
+
+    /// <summary>Force Quit's shortcut as the menu's hint ("Ctrl+Alt+Esc"), or null.</summary>
+    public Func<string?> ForceQuitKeys { get; set; } = () => null;
+
     /// <summary>The saved menu bar items; null for the start set.</summary>
     public Func<IReadOnlyList<string>?> BarItems { get; set; } = () => null;
 

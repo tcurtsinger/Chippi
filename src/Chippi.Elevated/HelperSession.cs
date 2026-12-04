@@ -43,7 +43,7 @@ public sealed class HelperSession(IPackageUpdater updater, TimeProvider? time = 
                 await WriteReply(pipe, new AdminReply(request.Id, "Done"), stop).ConfigureAwait(false);
                 return;
             }
-            if (Messages.IsPortVerb(request.Verb))
+            if (Messages.IsPortVerb(request.Verb) || Messages.IsAppVerb(request.Verb))
             {
                 // One quick, bounded action; it runs to its answer even if Chippi disconnects, like a package.
                 var answer = ports is null ? new AdminReply(request.Id, Messages.PortFailed, Reason: "Port actions unavailable") : await ports.RunAsync(request, CancellationToken.None).ConfigureAwait(false);

@@ -11,6 +11,12 @@ public enum AdminPortVerb { Close, End, Stop }
 public sealed record AdminEndpoint(AdminProtocol Protocol, string LocalAddress, int LocalPort, int Pid, long StartTime);
 
 /// <summary>
+/// Force Quit's confirmed process: its PID, start time (FILETIME ticks, as GetProcessTimes gives it) and full image path. The helper ends it
+/// only while all three still match (EndApp, docs/phase-7/admin-helper.md); its answer is an <see cref="AdminPortResult"/> with verb End.
+/// </summary>
+public sealed record AdminApp(int Pid, long StartTime, string ImagePath);
+
+/// <summary>
 /// Freed: the helper did the action (the page's next read says whether the port is free). AlreadyClosed: the endpoint or process was gone.
 /// Changed: the PID or start time no longer matches. Kept: the helper refused (Reason says why). Failed: Windows refused or the helper failed.
 /// NeedsAdmin: the prompt was declined or the helper couldn't start.
