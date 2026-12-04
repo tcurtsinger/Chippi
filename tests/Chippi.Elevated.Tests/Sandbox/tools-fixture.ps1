@@ -57,9 +57,21 @@ public static class P { public static void Main(string[] a) {
 '@
 # Force Quit's two apps: a window that answers (started elevated below, so the probe's standard token can read it but never end it: only
 # EndApp can), and one that stops answering as soon as it shows (the probe starts that one itself, as one of the owner's own apps).
+# The guest's logon runs with UAC off, so a process it starts grants its own user full access, and the probe's filtered token (the same user)
+# could end it. Under UAC an elevated process grants only SYSTEM and Administrators (which a standard token holds deny-only); the fixture
+# takes those rules, plus limited query for Users, as Task Manager sees an elevated app.
 Add-Type -OutputType WindowsApplication -OutputAssembly "$bin\fixture-quit-admin.exe" -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
 using System; using System.Windows.Forms;
-public static class P { [STAThread] public static void Main() { Application.Run(new Form { Text = "Fixture admin app", Width = 320, Height = 120 }); } }
+public static class P {
+    [System.Runtime.InteropServices.DllImport("advapi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl, int revision, out IntPtr sd, IntPtr size);
+    [System.Runtime.InteropServices.DllImport("advapi32.dll", SetLastError = true)] static extern bool SetKernelObjectSecurity(IntPtr handle, int info, IntPtr sd);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [STAThread] public static void Main() {
+        IntPtr sd;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptor("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x1000;;;BU)", 1, out sd, IntPtr.Zero)) throw new Exception("sddl");
+        if (!SetKernelObjectSecurity(GetCurrentProcess(), 4, sd)) throw new Exception("acl");
+        Application.Run(new Form { Text = "Fixture admin app", Width = 320, Height = 120 }); } }
 '@
 Add-Type -OutputType WindowsApplication -OutputAssembly "$bin\fixture-quit-hung.exe" -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
 using System; using System.Threading; using System.Windows.Forms;

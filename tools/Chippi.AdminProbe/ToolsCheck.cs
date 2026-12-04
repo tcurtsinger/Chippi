@@ -142,7 +142,8 @@ static class ToolsCheck
         string adminPath = f.GetProperty("adminPath").GetString()!, hungPath = f.GetProperty("hungPath").GetString()!;
         var hungProcess = Process.Start(new ProcessStartInfo(hungPath) { UseShellExecute = false })!;
         var pc = new WindowsForceQuitPc();
-        var model = new ForceQuitModel(pc, () => helper);
+        var counted = new EndAppCounter(helper);
+        var model = new ForceQuitModel(pc, () => counted);
         QuitApp? Find(string path) => model.Apps.FirstOrDefault(a => string.Equals(a.Path, path, StringComparison.OrdinalIgnoreCase));
 
         // Windows calls a window hung after 5 s without reading its messages.
@@ -171,7 +172,8 @@ static class ToolsCheck
             model.Ask();
             var (_, ms) = await Timed(async () => { await model.ConfirmAsync(); return 0; });
             bool exited = hungProcess.WaitForExit(5000);
-            quit["endHung"] = new { status = model.Status, exited, ms, helperLaunches = launches() - before };
+            quit["endHung"] = new { status = model.Status, exited, ms, path = counted.Calls == 0 ? "TerminateProcess" : "EndApp", helperLaunches = launches() - before };
+            Expect(counted.Calls == 0, "forceQuit: the hung fixture went through EndApp");
             Expect(exited && model.Status is null, "forceQuit: the hung fixture wasn't ended: " + model.Status);
             Expect(launches() == before, "forceQuit: ending his own app started the helper");
         }
@@ -187,12 +189,15 @@ static class ToolsCheck
             {
                 model.Select(model.Apps.ToList().IndexOf(again));
                 model.Ask();
+                int calls = counted.Calls;
                 var (_, ms) = await Timed(async () => { await model.ConfirmAsync(); return 0; });
+                string path = counted.Calls == calls + 1 ? "EndApp" : counted.Calls == calls ? "TerminateProcess" : "both";
                 var wait = Stopwatch.StartNew();
                 while (Alive(adminPid) && wait.Elapsed < TimeSpan.FromSeconds(5))
                     await Task.Delay(100);
                 bool gone = !Alive(adminPid);
-                quit["endAdmin"] = new { status = model.Status, gone, ms };
+                quit["endAdmin"] = new { status = model.Status, gone, ms, path, endApp = counted.Last?.State.ToString() };
+                Expect(path == "EndApp" && counted.Last?.State == AdminPortState.Freed, $"forceQuit: the elevated fixture was ended by {path}, EndApp said {counted.Last?.State}");
                 Expect(gone && model.Status is null, "forceQuit: the elevated fixture wasn't ended through EndApp: " + model.Status);
             }
             else Failures.Add("forceQuit: the elevated fixture was gone before Force Quit could end it");
@@ -204,6 +209,24 @@ static class ToolsCheck
         Expect(launches() - before == 1, "forceQuit: expected one helper session for the refusal and the end");
         if (!hungProcess.HasExited)
             hungProcess.Kill();
+    }
+
+    /// <summary>The real helper, counting Force Quit's EndApp calls and keeping the last answer, so the report says which path ended each app.</summary>
+    private sealed class EndAppCounter(AdminHelper inner) : IAdminHelper
+    {
+        public int Calls { get; private set; }
+        public AdminPortResult? Last { get; private set; }
+
+        public async Task<AdminPortResult> EndAppAsync(AdminApp app, CancellationToken ct = default)
+        {
+            Calls++;
+            return Last = await inner.EndAppAsync(app, ct);
+        }
+
+        public Task<IReadOnlyList<AdminUpdateResult>> UpdatePackagesAsync(IReadOnlyList<AdminUpdateItem> items, IProgress<AdminUpdateProgress>? progress = null, CancellationToken ct = default) => inner.UpdatePackagesAsync(items, progress, ct);
+        public Task<AdminPortResult> CloseProcessAsync(AdminEndpoint endpoint, CancellationToken ct = default) => inner.CloseProcessAsync(endpoint, ct);
+        public Task<AdminPortResult> EndProcessAsync(AdminEndpoint endpoint, CancellationToken ct = default) => inner.EndProcessAsync(endpoint, ct);
+        public Task<AdminPortResult> StopServiceAsync(string serviceName, AdminEndpoint endpoint, CancellationToken ct = default) => inner.StopServiceAsync(serviceName, endpoint, ct);
     }
 
     /// <summary>Whether the PID is in the process list: listing opens nothing, so it works for an elevated process the probe can't open.</summary>
