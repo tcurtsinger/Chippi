@@ -136,10 +136,11 @@ public sealed class FinderModel : IDisposable
     public bool IsCut(FinderItem item) => _services.Cut?.Holds(item.Path) == true;
 
     /// <summary>
-    /// Whether Move to Recycle Bin is offered. Off until a Sandbox check shows a recycle on a volume with a Recycle Bin and
-    /// "Recycle failed", with the file kept, on one without (Quinn, #389).
+    /// Whether Move to Recycle Bin is offered. On since the away-session check on disposable fixtures (2026-12-03,
+    /// Shared/away-finder-live/recycle.txt): on a volume with a Recycle Bin the item went there and came back intact; where
+    /// the bin couldn't take it, "Recycle failed" with the file kept. A network volume with no bin is still unchecked.
     /// </summary>
-    public static bool RecycleOffered => false;
+    public static bool RecycleOffered => true;
 
     // ----- Going places -----
 

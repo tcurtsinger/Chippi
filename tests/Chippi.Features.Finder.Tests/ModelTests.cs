@@ -241,14 +241,36 @@ public sealed class ModelTests
     }
 
     [Fact]
-    public async Task Recycle_is_off_until_the_sandbox_shows_it_never_deletes()
+    public async Task Recycle_sends_the_selection_to_the_bin()
     {
         var ops = new Fixture.FakeOps();
         var model = Fixture.Model(services: Fixture.Services(ops: ops));
         await model.OpenAsync(Fixture.Downloads);
         model.Click(30, false, false);
+        string path = model.Items[30].Path;
         await model.RecycleAsync();
-        Assert.False(FinderModel.RecycleOffered);
+        Assert.True(FinderModel.RecycleOffered);
+        Assert.Equal([$"recycle {path}"], ops.Calls);
+    }
+
+    [Fact]
+    public async Task A_recycle_the_bin_refuses_says_so()
+    {
+        var ops = new Fixture.FakeOps { Answer = FileOpResult.Failed };
+        var model = Fixture.Model(services: Fixture.Services(ops: ops));
+        await model.OpenAsync(Fixture.Downloads);
+        model.Click(30, false, false);
+        await model.RecycleAsync();
+        Assert.Equal("Recycle failed", model.Status);
+    }
+
+    [Fact]
+    public async Task Recycle_with_nothing_selected_does_nothing()
+    {
+        var ops = new Fixture.FakeOps();
+        var model = Fixture.Model(services: Fixture.Services(ops: ops));
+        await model.OpenAsync(Fixture.Downloads);
+        await model.RecycleAsync();
         Assert.Empty(ops.Calls);
     }
 
