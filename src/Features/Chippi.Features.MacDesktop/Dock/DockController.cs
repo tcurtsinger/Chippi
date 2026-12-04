@@ -345,8 +345,8 @@ internal sealed class DockController : IDisposable
     }
 
     /// <summary>
-    /// Keeps <paramref name="kept"/> as the app's icon (null: its own again). The copy it replaces is deleted only once the
-    /// settings are saved; a failed save keeps the old icon and deletes only the new copy.
+    /// Keeps <paramref name="kept"/> as the app's icon (null: its own again). Whichever copy the module's committed settings
+    /// name after the save is kept and the other deleted, so a failed save keeps the old icon.
     /// </summary>
     private void SetIcon(DockApp app, string? kept)
     {
@@ -357,7 +357,8 @@ internal sealed class DockController : IDisposable
             icons.Remove(key);
         else
             icons[key] = kept;
-        if (!DockIcons.Swap(old, kept, IconFolder, () => Save(Settings with { CustomIcons = icons.Count == 0 ? null : icons })))
+        var next = Settings with { CustomIcons = icons.Count == 0 ? null : icons };
+        if (!DockIcons.Swap(old, kept, IconFolder, () => Save(next), () => Settings.CustomIcons?.GetValueOrDefault(key)))
             _window?.ShowStatus(kept is null ? "Reset failed" : "Change failed");
     }
 

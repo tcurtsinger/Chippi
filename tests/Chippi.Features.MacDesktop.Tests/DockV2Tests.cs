@@ -130,28 +130,50 @@ public sealed class DockV2Tests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void A_failed_save_keeps_the_old_icon_and_drops_only_the_new_copy(bool reset)
+    public void A_refused_save_keeps_the_old_icon_and_drops_only_the_new_copy(bool reset)
     {
         string root = Directory.CreateTempSubdirectory("chippi-dock-icons-").FullName;
         try
         {
-            string folder = Path.Combine(root, DockIcons.FolderName);
-            Directory.CreateDirectory(folder);
-            string old = Path.Combine(folder, "old.png"), fresh = Path.Combine(folder, "new.png");
-            File.WriteAllBytes(old, [1]);
-            File.WriteAllBytes(fresh, [2]);
+            var (folder, old, fresh) = Icons(root);
             string? kept = reset ? null : fresh;
-            Assert.False(DockIcons.Swap(old, kept, folder, () => false)); // the settings store refused the write
+            string? settings = old;
+            Assert.False(DockIcons.Swap(old, kept, folder, () => { /* the store refused the write: nothing committed */ }, () => settings));
             Assert.True(File.Exists(old));
             Assert.Equal(reset, File.Exists(fresh)); // Change drops its new copy; Reset had none
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
 
-            File.WriteAllBytes(fresh, [2]); // picked again
-            Assert.True(DockIcons.Swap(old, kept, folder, () => true));
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_save_that_commits_then_fails_to_refresh_keeps_the_icon_the_settings_name(bool reset)
+    {
+        string root = Directory.CreateTempSubdirectory("chippi-dock-icons-").FullName;
+        try
+        {
+            var (folder, old, fresh) = Icons(root);
+            string? kept = reset ? null : fresh;
+            string? settings = old;
+            // Persisted and assigned, then the dock's refresh threw: DockController.Save reports false, the settings changed.
+            bool moved = DockIcons.Swap(old, kept, folder, () => settings = kept, () => settings);
+            Assert.True(moved);
             Assert.False(File.Exists(old));
             if (!reset)
                 Assert.True(File.Exists(fresh));
         }
         finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private static (string Folder, string Old, string Fresh) Icons(string root)
+    {
+        string folder = Path.Combine(root, DockIcons.FolderName);
+        Directory.CreateDirectory(folder);
+        string old = Path.Combine(folder, "old.png"), fresh = Path.Combine(folder, "new.png");
+        File.WriteAllBytes(old, [1]);
+        File.WriteAllBytes(fresh, [2]);
+        return (folder, old, fresh);
     }
 
     [Fact]
