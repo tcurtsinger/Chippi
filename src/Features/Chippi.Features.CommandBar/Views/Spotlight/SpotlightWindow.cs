@@ -86,7 +86,7 @@ internal sealed class SpotlightWindow : Window
     public bool IsOpen { get; private set; }
 
     /// <summary>When it last closed under a press outside: the bar's Search icon pressed while it showed closes it, not reopens it.</summary>
-    public long ClosedByPressAt { get; private set; } = long.MinValue;
+    public long? ClosedByPressAt { get; private set; }
 
     /// <summary>The window that was in front when it opened: where a pasted copy or an inserted snippet goes.</summary>
     public PasteTarget? Target { get; private set; }
@@ -187,8 +187,8 @@ internal sealed class SpotlightWindow : Window
             bool pressing = Pressing();
             if (pressing && !_pressed && IsOpen && GetCursorPos(out var at) && !FrameRect().Contains(new Point(at.X, at.Y)))
             {
-                ClosedByPressAt = Environment.TickCount64;
                 Dismiss(giveBack: false);
+                ClosedByPressAt = Environment.TickCount64;
             }
             _pressed = pressing;
         }, Dispatcher);
@@ -206,6 +206,7 @@ internal sealed class SpotlightWindow : Window
         if (!IsOpen)
             return;
         IsOpen = false;
+        ClosedByPressAt = null; // a press outside sets it again just after
         _watch?.Stop();
         View.Close();
         if (giveBack && _before != 0 && GetForegroundWindow() == _hwnd)

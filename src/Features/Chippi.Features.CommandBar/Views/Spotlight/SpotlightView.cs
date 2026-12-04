@@ -66,6 +66,7 @@ internal sealed class SpotlightView : UserControl
     private bool _searchingFiles, _filesUnavailable;
     private long _query;
     private string? _running;
+    private long _run; // the running action's own number: a new query doesn't release it, its end does
     private string? _failure;
     private Point? _pointer;
     private bool _changing;
@@ -831,6 +832,7 @@ internal sealed class SpotlightView : UserControl
         if (!IsActive || _running is not null || action.Name.Length == 0)
             return;
         long query = _query;
+        long run = ++_run;
         var search = _module.Search;
         string text = _field.Text;
         _running = result.Key;
@@ -853,10 +855,11 @@ internal sealed class SpotlightView : UserControl
         }
         finally
         {
-            if (query == _query)
+            if (run == _run)
             {
                 _running = null;
-                RenderStatus();
+                if (IsActive)
+                    RenderStatus();
             }
         }
     }

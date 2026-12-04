@@ -259,6 +259,40 @@ public sealed class SpotlightTests
     });
 
     [Fact]
+    public void Only_a_press_outside_moments_ago_keeps_a_summon_from_reopening() => WpfTestThread.Run(() =>
+    {
+        // Esc (or a run) leaves no press: shortcut, Esc, shortcut opens it again, however early the clock reads.
+        Assert.True(CommandBarModule.Reopens(null, 0));
+        Assert.True(CommandBarModule.Reopens(null, long.MaxValue));
+        // The bar's Search icon: its press closed Spotlight as a press outside a moment before the icon answers.
+        Assert.False(CommandBarModule.Reopens(5_000, 5_000 + 120));
+        Assert.True(CommandBarModule.Reopens(5_000, 5_000 + CommandBarModule.ToggleWindowMs + 1));
+    });
+
+    [Fact]
+    public void Typing_while_an_action_runs_doesnt_lock_the_results_or_close_the_new_query() => WpfTestThread.Run(() =>
+    {
+        using var rig = new Rig();
+        int done = 0, zooms = 0;
+        rig.View.Done += _ => done++;
+        var slow = new TaskCompletionSource();
+        rig.Delay = () => slow.Task;
+        rig.Zoom = () => { zooms++; return Task.CompletedTask; };
+        rig.Type("delay");
+        rig.Key(Key.Enter);
+        rig.Type("zoom in");
+
+        slow.SetResult();
+        Drain();
+        Assert.Equal(0, done); // the old action's end leaves the new query open
+
+        rig.Key(Key.Enter);
+        Drain();
+        Assert.Equal(1, zooms);
+        Assert.Equal(1, done);
+    });
+
+    [Fact]
     public void File_facts_read_as_kind_size_and_when() => WpfTestThread.Run(() =>
     {
         var now = new DateTime(2026, 12, 4, 15, 0, 0);
@@ -388,6 +422,8 @@ public sealed class SpotlightTests
         public CommandBarModule Module { get; }
         public SpotlightView View { get; }
         public List<string> Summoned { get; } = [];
+        public Func<Task> Zoom { get; set; } = () => Task.CompletedTask;
+        public Func<Task> Delay { get; set; } = () => Task.CompletedTask;
 
         public Rig(CommandBarSettings? settings = null, bool light = false, int apps = 0)
         {
@@ -401,7 +437,8 @@ public sealed class SpotlightTests
                     new ChippiCommand("clipboard/open", "Clipboard", "Clipboard", () => Task.CompletedTask) { Kind = ChippiCommandKind.Page },
                     new ChippiCommand("shelf/open", "Shelf", "Inbox", () => Task.CompletedTask) { Kind = ChippiCommandKind.Page },
                     new ChippiCommand("system/open", "System", "Activity", () => Task.CompletedTask) { Kind = ChippiCommandKind.Page },
-                    new ChippiCommand("magnifier/zoom", "Zoom in", "ZoomIn", () => Task.CompletedTask) { Words = "vision magnify", Detail = "Magnifier" },
+                    new ChippiCommand("magnifier/zoom", "Zoom in", "ZoomIn", () => Zoom()) { Words = "vision magnify", Detail = "Magnifier" },
+                    new ChippiCommand("fixture/delay", "Delay", "Clock", () => Delay()) { Detail = "Fixture" },
                 ],
                 SearchCommands = text => text.Length >= 2 && "visibility: hidden".Contains(text, StringComparison.OrdinalIgnoreCase)
                     ? [new ChippiCommand("clipboard/7", "visibility: hidden", "Clipboard", () => Task.CompletedTask)

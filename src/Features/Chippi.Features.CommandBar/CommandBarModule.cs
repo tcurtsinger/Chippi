@@ -189,7 +189,7 @@ public sealed class CommandBarModule : IFeatureModule
             // has already closed it as a press outside, a moment before the icon answers.
             if (_spotlight is { IsOpen: true } open)
                 open.Dismiss(giveBack: true);
-            else if (_spotlight is null || Environment.TickCount64 - _spotlight.ClosedByPressAt > ToggleWindowMs)
+            else if (Reopens(_spotlight?.ClosedByPressAt, Environment.TickCount64))
                 OpenSpotlight(null);
             return;
         }
@@ -197,7 +197,10 @@ public sealed class CommandBarModule : IFeatureModule
     }
 
     /// <summary>A press that closed Spotlight this recently and then reached Search's icon was meant to close it.</summary>
-    private const long ToggleWindowMs = 400;
+    internal const long ToggleWindowMs = 400;
+
+    /// <summary>Whether a summon opens Spotlight: always, unless a press outside closed it within <see cref="ToggleWindowMs"/>.</summary>
+    internal static bool Reopens(long? closedByPressAt, long now) => closedByPressAt is not { } at || now - at > ToggleWindowMs;
 
     /// <summary>
     /// Whether the macOS shell is on: Search then opens as Spotlight, its own window, in place of the island's page. Set
