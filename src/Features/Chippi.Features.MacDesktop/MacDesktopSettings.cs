@@ -64,6 +64,15 @@ public sealed record MacDesktopSettings
     /// </summary>
     public IReadOnlyList<string>? Pins { get; init; }
 
+    /// <summary>Launchpad's order once arranged (its apps' keys); null keeps A to Z. New apps go at the end; removed ones drop out.</summary>
+    public IReadOnlyList<string>? LaunchpadOrder { get; init; }
+
+    /// <summary>Launchpad's tile in the dock, after Start and Finder.</summary>
+    public bool LaunchpadTile { get; init; } = true;
+
+    /// <summary>Launchpad's shortcut; none until the user sets one.</summary>
+    public Chippi.Core.Shortcuts.KeyShortcut? LaunchpadShortcut { get; init; }
+
     /// <summary>Settings › Dock › Icon style.</summary>
     public DockIconStyle IconStyle { get; init; } = DockIconStyle.Default;
 
@@ -122,7 +131,9 @@ public sealed record MacDesktopSettings
         && (CustomIcons ?? new Dictionary<string, string>()).OrderBy(p => p.Key).SequenceEqual((other.CustomIcons ?? new Dictionary<string, string>()).OrderBy(p => p.Key))
         && (BarItems ?? []).SequenceEqual(other.BarItems ?? []) && (BarItems is null) == (other.BarItems is null)
         && (Pins ?? []).SequenceEqual(other.Pins ?? []) && (Pins is null) == (other.Pins is null)
-        && (ControlTiles ?? []).SequenceEqual(other.ControlTiles ?? []) && (ControlTiles is null) == (other.ControlTiles is null);
+        && (ControlTiles ?? []).SequenceEqual(other.ControlTiles ?? []) && (ControlTiles is null) == (other.ControlTiles is null)
+        && (LaunchpadOrder ?? []).SequenceEqual(other.LaunchpadOrder ?? []) && (LaunchpadOrder is null) == (other.LaunchpadOrder is null)
+        && LaunchpadTile == other.LaunchpadTile && Equals(LaunchpadShortcut, other.LaunchpadShortcut);
 
     public override int GetHashCode() => HashCode.Combine(Style, MenuBar, Dock, Island, DockHide, DockPosition, MagnifiedSize, Pins?.Count);
 }

@@ -21,6 +21,19 @@ public sealed class AppIconTests
     public void Small_surfaces_share_a_large_native_source(int displayPixels, int sourcePixels) =>
         Assert.Equal(sourcePixels, AppIcon.SourcePixels(displayPixels));
 
+    [Fact]
+    public async Task Three_hundred_apps_stay_cached_together()
+    {
+        // Launchpad's ~300 apps at one size: none of them is evicted by the others, so paging back reads nothing again.
+        // The names are made up: Windows finds no such apps and each reads as null, quickly.
+        string run = Guid.NewGuid().ToString("N");
+        var first = Enumerable.Range(0, 300).Select(i => AppIcon.LoadFittedAsync($"Chippi.Tests.Missing{run}.{i}", 64)).ToList();
+        await Task.WhenAll(first).WaitAsync(TimeSpan.FromSeconds(60));
+        for (int i = 0; i < 300; i++)
+            Assert.Same(first[i], AppIcon.LoadFittedAsync($"Chippi.Tests.Missing{run}.{i}", 64));
+        Assert.True(AppIcon.Count <= AppIcon.Capacity);
+    }
+
     [Theory]
     [InlineData("OpenAI.Codex_2p2nqsd0c76g0!App", "OpenAI.Codex_", true)]
     [InlineData("OpenAI.CodexPrimaryRuntime_abc!App", "OpenAI.Codex_", false)]

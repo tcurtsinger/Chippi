@@ -5,7 +5,10 @@ using System.IO;
 using System.Windows.Threading;
 using Chippi.Core.Island;
 using Chippi.Core.Modules;
+using Chippi.Core.Diagnostics;
+using Chippi.Core.Shortcuts;
 using Chippi.Features.MacDesktop.Dock;
+using Chippi.Features.MacDesktop.Launchpad;
 using Chippi.Features.MacDesktop.MenuBar;
 using Chippi.Features.MacDesktop.Shell;
 using Chippi.UI.Controls;
@@ -230,8 +233,14 @@ public sealed class MacDesktopModule : IFeatureModule
             if (Settings.IsMac)
                 _ = ApplyAsync(Settings with { Style = DesktopStyle.Windows });
         });
+        StartLaunchpad(context);
         context.Ui.AddCommands(() =>
         [
+            .. (Settings.IsMac ? new[] { new ChippiCommand(LaunchpadCommand, "Launchpad", nameof(LucideIcons.LayoutGrid), () =>
+            {
+                ToggleLaunchpad();
+                return Task.CompletedTask;
+            }) { Words = "apps all applications grid launcher", Detail = "macOS shell" } } : []),
             new ChippiCommand("mac-desktop/toggle", Settings.IsMac ? "Windows desktop" : "macOS shell", nameof(LucideIcons.PanelBottom),
                 () => ApplyAsync(Settings with { Style = Settings.IsMac ? DesktopStyle.Windows : DesktopStyle.MacStyle }))
             { Words = "mac macos shell dock menu bar island taskbar desktop style" },
@@ -309,6 +318,7 @@ public sealed class MacDesktopModule : IFeatureModule
         }
         if (_menuBar is null && _dock is null)
             MenuFocus.CloseShared(); // the window their menus hold the keyboard with
+        SyncLaunchpad();
         _context.Logger.LogInformation("macOS shell: {Style}, menu bar {MenuBar}, dock {Dock}, island {Island}", Settings.Style,
             _menuBar is not null, _dock is not null, IslandActive);
         Changed?.Invoke();
@@ -351,8 +361,180 @@ public sealed class MacDesktopModule : IFeatureModule
 
     public void OpenSettings() => _context?.OpenSettings(null);
 
+    // ----- Launchpad -----
+
+    /// <summary>Launchpad's command (the dock tile, Search, the Radial menu).</summary>
+    public const string LaunchpadCommand = "mac-desktop/launchpad";
+
+    private LaunchpadModel? _launchpad;
+    private LaunchpadWindow? _launchpadWindow;
+    private IHotkey? _launchpadKey;
+
+    /// <summary>Why Launchpad's shortcut isn't active ("Shortcut in use"), or null.</summary>
+    public string? LaunchpadShortcutError { get; private set; }
+
+    /// <summary>Launchpad's apps, as the Start menu last listed them (tests).</summary>
+    internal LaunchpadModel? Launchpad => _launchpad;
+
+    private void StartLaunchpad(ModuleContext context)
+    {
+        var shell = _shell!;
+        _launchpad = new LaunchpadModel(new WindowsLaunchpadPc(shell, () => _dock), () => Settings.LaunchpadOrder, SaveLaunchpadOrder);
+        AppNames.CatalogRead += OnCatalog;
+        _launchpadKey = context.Shortcuts.Add(Id, "Launchpad", new(() => Settings.LaunchpadShortcut, ChangeLaunchpadShortcut, () => RemoveLaunchpadShortcut()) { Icon = nameof(LucideIcons.LayoutGrid) });
+        _launchpadHeld = null; // Apply registers the saved chord while the shell is on
+    }
+
+    /// <summary>The chord Launchpad holds now; null while the shell is off or none is set.</summary>
+    private KeyShortcut? _launchpadHeld;
+
+    /// <summary>Whether Launchpad's chord is registered (tests).</summary>
+    internal KeyShortcut? LaunchpadHeld => _launchpadHeld;
+
+    /// <summary>
+    /// Launchpad belongs to the macOS shell: with it off the overlay closes and its chord is let go (still saved); with it
+    /// on again the saved chord is held again.
+    /// </summary>
+    private void SyncLaunchpad()
+    {
+        if (!Settings.IsMac || Settings.LaunchpadShortcut is not { } keys)
+        {
+            if (!Settings.IsMac)
+                _launchpadWindow?.Dismiss(giveBack: false);
+            if (_launchpadHeld is not null)
+                _launchpadKey?.Unregister();
+            _launchpadHeld = null;
+            return;
+        }
+        if (!Equals(_launchpadHeld, keys))
+            _launchpadHeld = RegisterLaunchpad(keys) ? keys : null;
+    }
+
+    private void OnCatalog() => _dispatcher?.BeginInvoke(() => _launchpad?.SetApps(LaunchpadLayout.From(AppNames.Catalog.Apps)));
+
+    private string? SaveLaunchpadOrder(IReadOnlyList<string>? keys)
+    {
+        try
+        {
+            _ = ApplyAsync(Settings with { LaunchpadOrder = keys });
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            Log.Warn("Launchpad: saving the order failed", ex);
+            return "Save failed";
+        }
+    }
+
+    /// <summary>Opens Launchpad, or closes it when it shows (the shortcut or the tile again).</summary>
+    public void ToggleLaunchpad()
+    {
+        if (_launchpad is not { } model || _shell is null || !Settings.IsMac)
+            return;
+        WarmLaunchpad();
+        _launchpadWindow ??= new LaunchpadWindow(model, (app, pixels) => LaunchpadIcon(app, pixels));
+        _launchpadWindow.Toggle();
+    }
+
+    /// <summary>
+    /// The pointer reached the dock's tile: the Start menu's apps and the first page's icons are read now, so the press finds
+    /// them ready.
+    /// </summary>
+    public void WarmLaunchpad()
+    {
+        if (_launchpad is not { } model)
+            return;
+        if (model.Apps.Count == 0 && AppNames.Catalog.Apps.Count > 0)
+            model.SetApps(LaunchpadLayout.From(AppNames.Catalog.Apps));
+        else if (AppNames.Catalog.Apps.Count == 0)
+            AppNames.ReadCatalog();
+        int pixels = (int)Math.Round(LaunchpadView.IconSize * (Native.Area(Chippi.UI.Displays.DisplayCatalog.Main)?.Scale ?? 1));
+        foreach (var app in LaunchpadLayout.Page(model.Apps, 0))
+            _ = LaunchpadIcon(app, pixels);
+    }
+
+    /// <summary>An app's icon through its Start menu entry (<see cref="LaunchpadLayout.IconPath"/>); <paramref name="load"/> stands in for Windows' reader in tests.</summary>
+    internal static async Task<System.Windows.Media.ImageSource?> LaunchpadIcon(LaunchpadApp app, int pixels, Func<string, int, Task<System.Windows.Media.Imaging.BitmapSource?>>? load = null) =>
+        await (load ?? Chippi.UI.Controls.AppIcon.LoadFittedAsync)(LaunchpadLayout.IconPath(app), Math.Clamp(pixels, 16, 256));
+
+    /// <summary>Settings › macOS shell › Launchpad › Layout › Reset: A to Z again.</summary>
+    public string? ResetLaunchpad() => SaveLaunchpadOrder(null);
+
+    public string? SetLaunchpadTile(bool on)
+    {
+        try { _ = ApplyAsync(Settings with { LaunchpadTile = on }); return null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            Log.Warn("Launchpad: saving the dock tile failed", ex);
+            return "Save failed";
+        }
+    }
+
+    /// <summary>Settings › Shortcuts with Launchpad's row open: it's recorded only there.</summary>
+    public void EditLaunchpadShortcut() => _context?.EditShortcut("Launchpad");
+
+    private string? ChangeLaunchpadShortcut(KeyShortcut keys)
+    {
+        if (!keys.IsBindable)
+            return "Shortcut unavailable";
+        var previous = _launchpadHeld;
+        if (!RegisterLaunchpad(keys)) // also the editor's check that no one else holds it
+            return LaunchpadShortcutError;
+        try { _ = ApplyAsync(Settings with { LaunchpadShortcut = keys }); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            Log.Warn("Launchpad: saving the shortcut failed", ex);
+            if (previous is null || !RegisterLaunchpad(previous))
+                _launchpadKey?.Unregister();
+            _launchpadHeld = previous is not null && LaunchpadShortcutError is null ? previous : null;
+            LaunchpadShortcutError = "Save failed";
+            return LaunchpadShortcutError;
+        }
+        _launchpadHeld = keys;
+        SyncLaunchpad(); // let it go again while the shell is off: saved, not held
+        Changed?.Invoke();
+        return null;
+    }
+
+    private void RemoveLaunchpadShortcut()
+    {
+        try { _ = ApplyAsync(Settings with { LaunchpadShortcut = null }); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            Log.Warn("Launchpad: removing the shortcut failed", ex);
+            LaunchpadShortcutError = "Save failed";
+            Changed?.Invoke();
+            return;
+        }
+        _launchpadKey?.Unregister();
+        _launchpadHeld = null;
+        LaunchpadShortcutError = null;
+        Changed?.Invoke();
+    }
+
+    private bool RegisterLaunchpad(KeyShortcut keys)
+    {
+        try
+        {
+            LaunchpadShortcutError = _launchpadKey?.Register(keys, ToggleLaunchpad) == true ? null : _launchpadKey?.Error ?? ShortcutService.InUse;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Launchpad: registering the shortcut failed", ex);
+            LaunchpadShortcutError = "Shortcut unavailable";
+        }
+        return LaunchpadShortcutError is null;
+    }
+
     public Task StopAsync(CancellationToken ct)
     {
+        AppNames.CatalogRead -= OnCatalog;
+        _launchpadWindow?.Dismiss(giveBack: false);
+        _launchpadWindow?.Close();
+        _launchpadWindow = null;
+        _launchpadKey?.Dispose();
+        _launchpadKey = null;
+        _launchpad = null;
         StopRepair();
         _menuBar?.Dispose();
         _menuBar = null;

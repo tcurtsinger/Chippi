@@ -14,6 +14,13 @@ public static class AppIcon
 {
     private static readonly object Gate = new();
     private static readonly Dictionary<(string, int), Task<BitmapSource?>> Cache = [];
+    private static readonly LinkedList<(string, int)> Order = []; // oldest first, for eviction
+
+    /// <summary>
+    /// How many icons are kept (each size of an app counts once): enough for Launchpad's 300 or so apps at one size beside
+    /// the dock's and Search's, so paging back never reads them again. The oldest finished quarter goes when it's full.
+    /// </summary>
+    internal const int Capacity = 1024;
     private static readonly Lazy<BlockingCollection<Action>> Work = new(() =>
     {
         var queue = new BlockingCollection<Action>();
@@ -53,7 +60,10 @@ public static class AppIcon
         string name = parsing.ToUpperInvariant();
         lock (Gate)
             foreach (var key in Cache.Keys.Where(key => key.Item1 == name).ToArray())
+            {
                 Cache.Remove(key);
+                Order.Remove(key);
+            }
     }
 
     private static Task<BitmapSource?> Load(string? parsing, int source) => Load(parsing, source, () => WindowsAppIcons.Read(parsing, source));
@@ -66,12 +76,31 @@ public static class AppIcon
         lock (Gate)
         {
             if (Cache.TryGetValue(key, out var known)) return known;
-            if (Cache.Count >= 256)
-                foreach (var old in Cache.Where(pair => pair.Value.IsCompleted).Select(pair => pair.Key).Take(64).ToArray())
-                    Cache.Remove(old);
+            if (Cache.Count >= Capacity)
+                Evict(Capacity / 4);
+            Order.AddLast(key);
             return Cache[key] = Run(read);
         }
     }
+
+    /// <summary>Drops up to <paramref name="count"/> of the oldest icons already read; ones still being read stay. Under <see cref="Gate"/>.</summary>
+    private static void Evict(int count)
+    {
+        for (var node = Order.First; node is not null && count > 0;)
+        {
+            var next = node.Next;
+            if (!Cache.TryGetValue(node.Value, out var task) || task.IsCompleted)
+            {
+                Cache.Remove(node.Value);
+                Order.Remove(node);
+                count--;
+            }
+            node = next;
+        }
+    }
+
+    /// <summary>How many icons are kept now (tests).</summary>
+    internal static int Count { get { lock (Gate) return Cache.Count; } }
 
     /// <summary>Resolve registered identities, never display names or similarly named helper processes.</summary>
     public static Task<BitmapSource?> LoadInstalledAsync(params string[] identityPrefixes)
