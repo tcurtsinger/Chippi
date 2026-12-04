@@ -8,6 +8,7 @@ using Chippi.Core.Diagnostics;
 using Chippi.Core.Modules;
 using Chippi.Features.CommandBar.Search;
 using Chippi.Features.CommandBar.Views;
+using Chippi.Features.CommandBar.Views.Spotlight;
 using Chippi.Features.CommandBar.Windows;
 using Chippi.Features.Sound.Mute;
 using Chippi.UI.Controls;
@@ -68,6 +69,9 @@ public sealed class CommandBarModule : IFeatureModule
 
     internal IPc? Pc => _pc;
 
+    /// <summary>Between its start and stop.</summary>
+    public bool IsRunning => _context is not null;
+
     public Task StartAsync(ModuleContext context, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -98,6 +102,7 @@ public sealed class CommandBarModule : IFeatureModule
         if (Settings.Shortcut is { } shortcut)
             TryRegister(shortcut);
         _pc.RefreshApps(); // read once now, so the first open already has them
+        Changed?.Invoke(); // Settings › macOS shell shows Spotlight's rows
         return Task.CompletedTask;
     }
 
@@ -107,6 +112,9 @@ public sealed class CommandBarModule : IFeatureModule
     {
         _capturing = false;
         _page?.Deactivate();
+        _spotlight?.Dismiss(giveBack: false);
+        _spotlight?.Close();
+        _spotlight = null;
         _hotkey?.Dispose();
         _hotkey = null;
         _pc?.Dispose();
@@ -114,6 +122,7 @@ public sealed class CommandBarModule : IFeatureModule
         Search = null;
         _page = null;
         _context = null;
+        Changed?.Invoke();
         return Task.CompletedTask;
     }
 
@@ -174,8 +183,75 @@ public sealed class CommandBarModule : IFeatureModule
     {
         if (_capturing)
             return;
+        if (ShellOn())
+        {
+            // The shortcut, the bar's Search icon or the Radial menu: a second press closes it. A press on the bar's icon
+            // has already closed it as a press outside, a moment before the icon answers.
+            if (_spotlight is { IsOpen: true } open)
+                open.Dismiss(giveBack: true);
+            else if (_spotlight is null || Environment.TickCount64 - _spotlight.ClosedByPressAt > ToggleWindowMs)
+                OpenSpotlight(null);
+            return;
+        }
         _context?.SummonIslandPage(TileKey);
     }
+
+    /// <summary>A press that closed Spotlight this recently and then reached Search's icon was meant to close it.</summary>
+    private const long ToggleWindowMs = 400;
+
+    /// <summary>
+    /// Whether the macOS shell is on: Search then opens as Spotlight, its own window, in place of the island's page. Set
+    /// by the app from the macOS shell feature; off in tests unless they set it.
+    /// </summary>
+    public Func<bool> ShellOn { get; set; } = () => false;
+
+    private SpotlightWindow? _spotlight;
+
+    /// <summary>Spotlight's window, while it exists (tests never show it).</summary>
+    internal SpotlightWindow? Spotlight => _spotlight;
+
+    /// <summary>
+    /// The window that was in front when Spotlight opened, while it shows: a copy pasted or a snippet inserted from it goes
+    /// there. Null otherwise; the app hands it on as the island's paste target.
+    /// </summary>
+    public PasteTarget? SpotlightTarget => _spotlight is { IsOpen: true } open ? open.Target : null;
+
+    private bool OpenSpotlight(string? text)
+    {
+        if (_context is null)
+            return false;
+        try
+        {
+            _spotlight ??= new SpotlightWindow(this);
+            _spotlight.Open(text);
+            return _spotlight.IsOpen;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Spotlight: opening failed", ex);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Show in Finder: the folder that holds <paramref name="path"/>, in Finder while it runs (its own verb, in this
+    /// process), else in Explorer with the item selected.
+    /// </summary>
+    internal Task Reveal(string path)
+    {
+        string folder = System.IO.Path.GetDirectoryName(path.TrimEnd(System.IO.Path.DirectorySeparatorChar, '/')) ?? path;
+        if (_context is { } context && context.IsFeatureRunning(FinderFeature) && context.Activation.Route(["--" + FinderVerb, folder]))
+            return Task.CompletedTask;
+        (_pc ?? throw new InvalidOperationException("Not started")).Reveal(path);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Finder's feature id and activation verb (Chippi.Features.Finder, which this project doesn't reference).</summary>
+    internal const string FinderFeature = "finder", FinderVerb = "finder";
+
+    public bool SetSpotlightPreview(bool on) => Save(Settings with { SpotlightPreview = on });
+
+    public bool SetSpotlightModes(bool on) => Save(Settings with { SpotlightModes = on });
 
     /// <summary>Text the next open starts with instead of an empty field; taken once.</summary>
     private string? _pendingQuery;
@@ -193,6 +269,8 @@ public sealed class CommandBarModule : IFeatureModule
             open.Type(text);
             return _context.SummonIslandPage(TileKey);
         }
+        if (ShellOn())
+            return OpenSpotlight(text);
         _pendingQuery = text;
         if (_context.SummonIslandPage(TileKey))
             return true;

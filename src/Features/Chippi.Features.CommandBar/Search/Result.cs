@@ -55,6 +55,9 @@ public sealed record Result(string Key, ResultKind Kind, string Name, string Det
     /// <summary>A program whose own icon is the lead, in place of the glyph (Port manager's holder).</summary>
     public string? IconPath { get; init; }
 
+    /// <summary>The whole text Spotlight's preview pane shows (a copy's full text); null for none.</summary>
+    public string? Preview { get; init; }
+
     /// <summary>A row that only says something ("Port 3001 not in use"): no verb, and Enter does nothing.</summary>
     public bool TextOnly => VerbText is { Length: 0 };
 

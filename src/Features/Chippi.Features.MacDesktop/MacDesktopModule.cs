@@ -71,6 +71,9 @@ public sealed class MacDesktopModule : IFeatureModule
     /// <summary>Finder's Open folders in Finder, shown with the shell's switches; set by the app before the module starts.</summary>
     public ShellSwitch? FinderFolders { get; set; }
 
+    /// <summary>Search's Spotlight rows in Settings › macOS shell; null when the app has no Search.</summary>
+    public ShellSpotlight? Spotlight { get; set; }
+
     /// <summary>Opens the home in the spot: set by the shell, which owns the panel.</summary>
     public Action OpenHome
     {

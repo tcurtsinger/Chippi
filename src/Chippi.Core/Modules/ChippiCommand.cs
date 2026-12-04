@@ -73,6 +73,9 @@ public sealed record ChippiCommand(string Key, string Name, string Icon, Func<Ta
 
     /// <summary>A program whose own icon the row shows in place of <see cref="Icon"/> (Port manager's holder); null for the glyph.</summary>
     public string? IconPath { get; init; }
+
+    /// <summary>The whole text a preview pane shows for it (a copy's full text, Spotlight); null for none.</summary>
+    public string? Preview { get; init; }
 }
 
 /// <summary>
