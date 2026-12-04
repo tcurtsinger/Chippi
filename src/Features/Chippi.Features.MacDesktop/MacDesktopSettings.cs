@@ -27,6 +27,37 @@ public enum StackView { Grid, Fan, List }
 /// <summary>A folder on the dock, right of the divider.</summary>
 public sealed record DockStack(string Folder, StackSort Sort = StackSort.DateAdded, StackView View = StackView.Grid);
 
+/// <summary>What a hot corner runs.</summary>
+public enum CornerAction { None, MissionControl, ShowDesktop, Launchpad, Spotlight, ControlCenter, LockScreen, SleepDisplay }
+
+public enum Corner { TopLeft, TopRight, BottomLeft, BottomRight }
+
+/// <summary>One display's four corners.</summary>
+public sealed record CornerSet(
+    CornerAction TopLeft = CornerAction.None, CornerAction TopRight = CornerAction.None,
+    CornerAction BottomLeft = CornerAction.None, CornerAction BottomRight = CornerAction.None)
+{
+    public CornerAction this[Corner corner] => corner switch
+    {
+        Corner.TopLeft => TopLeft,
+        Corner.TopRight => TopRight,
+        Corner.BottomLeft => BottomLeft,
+        _ => BottomRight,
+    };
+
+    public CornerSet With(Corner corner, CornerAction action) => corner switch
+    {
+        Corner.TopLeft => this with { TopLeft = action },
+        Corner.TopRight => this with { TopRight = action },
+        Corner.BottomLeft => this with { BottomLeft = action },
+        _ => this with { BottomRight = action },
+    };
+
+    public bool Any => TopLeft != CornerAction.None || TopRight != CornerAction.None || BottomLeft != CornerAction.None || BottomRight != CornerAction.None;
+
+    public bool IsValid => Enum.IsDefined(TopLeft) && Enum.IsDefined(TopRight) && Enum.IsDefined(BottomLeft) && Enum.IsDefined(BottomRight);
+}
+
 /// <summary>The feature's section in settings.json (<c>modules.mac-desktop</c>). See docs/mac-style/brief.md.</summary>
 public sealed record MacDesktopSettings
 {
@@ -73,6 +104,23 @@ public sealed record MacDesktopSettings
     /// <summary>Launchpad's shortcut; none until the user sets one.</summary>
     public Chippi.Core.Shortcuts.KeyShortcut? LaunchpadShortcut { get; init; }
 
+    /// <summary>Mission Control's shortcut; none until the user sets one.</summary>
+    public Chippi.Core.Shortcuts.KeyShortcut? MissionShortcut { get; init; }
+
+    /// <summary>The names of Windows' virtual desktops along Mission Control's top.</summary>
+    public bool MissionDesktops { get; init; } = true;
+
+    /// <summary>Each display's hot corners, by its stable id (<c>DisplayInfo.Id</c>); null or missing for none.</summary>
+    public IReadOnlyDictionary<string, CornerSet>? HotCorners { get; init; }
+
+    /// <summary>How long the pointer rests in a corner before it fires, in ms.</summary>
+    public int CornerDelay { get; init; } = 250;
+
+    /// <summary>A corner fires only while Ctrl is held.</summary>
+    public bool CornerCtrl { get; init; }
+
+    public const int MinCornerDelay = 0, MaxCornerDelay = 2000;
+
     /// <summary>Settings › Dock › Icon style.</summary>
     public DockIconStyle IconStyle { get; init; } = DockIconStyle.Default;
 
@@ -108,6 +156,7 @@ public sealed record MacDesktopSettings
     {
         if (!Enum.IsDefined(Style) || !Enum.IsDefined(DockHide) || !Enum.IsDefined(DockPosition) || !Enum.IsDefined(IconStyle) || !Enum.IsDefined(MinimizeInto)
             || (Stacks ?? []).Any(st => st is null || string.IsNullOrWhiteSpace(st.Folder) || !Enum.IsDefined(st.Sort) || !Enum.IsDefined(st.View))
+            || CornerDelay is < MinCornerDelay or > MaxCornerDelay || (HotCorners ?? new Dictionary<string, CornerSet>()).Any(p => p.Value is null || !p.Value.IsValid)
             || MagnifiedSize is < MinMagnified or > MaxMagnified || (Tint is not null && Chippi.Features.MacDesktop.Dock.IconStyles.ParseTint(Tint) is null))
             throw new ArgumentException("Invalid macOS shell settings");
     }
@@ -133,7 +182,10 @@ public sealed record MacDesktopSettings
         && (Pins ?? []).SequenceEqual(other.Pins ?? []) && (Pins is null) == (other.Pins is null)
         && (ControlTiles ?? []).SequenceEqual(other.ControlTiles ?? []) && (ControlTiles is null) == (other.ControlTiles is null)
         && (LaunchpadOrder ?? []).SequenceEqual(other.LaunchpadOrder ?? []) && (LaunchpadOrder is null) == (other.LaunchpadOrder is null)
-        && LaunchpadTile == other.LaunchpadTile && Equals(LaunchpadShortcut, other.LaunchpadShortcut);
+        && LaunchpadTile == other.LaunchpadTile && Equals(LaunchpadShortcut, other.LaunchpadShortcut)
+        && Equals(MissionShortcut, other.MissionShortcut) && MissionDesktops == other.MissionDesktops && CornerDelay == other.CornerDelay
+        && CornerCtrl == other.CornerCtrl
+        && (HotCorners ?? new Dictionary<string, CornerSet>()).OrderBy(p => p.Key, StringComparer.Ordinal).SequenceEqual((other.HotCorners ?? new Dictionary<string, CornerSet>()).OrderBy(p => p.Key, StringComparer.Ordinal));
 
     public override int GetHashCode() => HashCode.Combine(Style, MenuBar, Dock, Island, DockHide, DockPosition, MagnifiedSize, Pins?.Count);
 }

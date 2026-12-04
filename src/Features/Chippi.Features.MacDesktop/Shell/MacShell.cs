@@ -60,6 +60,9 @@ internal sealed class MacShell(ModuleContext context, IslandActivityHub? activit
     /// <summary>Opens Settings on Control Center's tiles. Set by the module.</summary>
     public Action EditControlCenter { get; set; } = () => { };
 
+    /// <summary>Opens Mission Control on the pointer's display (the Desktop menu); set by the module.</summary>
+    public Action MissionControl { get; set; } = () => { };
+
     /// <summary>The saved menu bar items; null for the start set.</summary>
     public Func<IReadOnlyList<string>?> BarItems { get; set; } = () => null;
 

@@ -285,6 +285,8 @@ internal sealed class MenuBarController : IDisposable
                     ? new BarMenuItem("New Finder window") { Run = () => Run(Dock.DockFinder.NewWindow) }
                     : new BarMenuItem("New File Explorer window") { Hint = "Win+E", Run = () => _ = Shell.PressAsync("Win+E") },
                 BarMenuItem.Separator,
+                new BarMenuItem("Mission Control") { Run = () => Shell.MissionControl() },
+                BarMenuItem.Separator,
                 new BarMenuItem("Display settings") { Run = () => Open("ms-settings:display") },
                 new BarMenuItem("Personalize") { Run = () => Open("ms-settings:personalization") },
             ]);
@@ -573,6 +575,9 @@ internal sealed class MenuBarController : IDisposable
     /// The Controls icon: Control Center opens under this bar's right end, taking the spot from a page open there; a second
     /// press closes it and gives the keyboard back.
     /// </summary>
+    /// <summary>A hot corner's Control Center: on that display's bar, as its Controls icon opens it.</summary>
+    public void ToggleControlCenterOn(nint monitor) => ToggleControlCenter(monitor);
+
     private void ToggleControlCenter(nint monitor)
     {
         nint on = monitor == 0 ? DisplayCatalog.Main : monitor;

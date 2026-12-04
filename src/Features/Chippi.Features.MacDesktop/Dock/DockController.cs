@@ -336,24 +336,8 @@ internal sealed class DockController : IDisposable
     /// <summary>Windows' own Show desktop (the taskbar's corner, Win+D): a second call brings the windows back.</summary>
     public void ToggleDesktop()
     {
-        try
-        {
-            var type = Type.GetTypeFromProgID("Shell.Application");
-            object? shell = type is null ? null : Activator.CreateInstance(type);
-            if (shell is null)
-                throw new InvalidOperationException("No Shell.Application");
-            try
-            {
-                type!.InvokeMember("ToggleDesktop", System.Reflection.BindingFlags.InvokeMethod, null, shell, null);
-                Log.Info("macOS shell: show desktop toggled");
-            }
-            finally { Marshal.ReleaseComObject(shell); }
-        }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or System.Reflection.TargetInvocationException or MissingMethodException)
-        {
-            Log.Warn("macOS shell: show desktop failed", ex);
+        if (!ShellDesktop.Toggle())
             _window?.ShowStatus("Show desktop failed");
-        }
     }
 
     // ----- Icons -----

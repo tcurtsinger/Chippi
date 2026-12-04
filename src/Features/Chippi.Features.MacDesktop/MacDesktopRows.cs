@@ -49,6 +49,14 @@ public sealed class MacDesktopRows : UserControl
     private readonly ToggleButton _preview = Switch("Preview pane"), _modes = Switch("Modes");
     private readonly ShortcutSetting? _spotlightKeys;
     private readonly FrameworkElement? _spotlightRows;
+    private readonly ShortcutSetting _missionKeys;
+    private readonly ToggleButton _desktops = Switch("Desktops row"), _cornerCtrl = Switch("Only with Ctrl held");
+    private readonly ComboBox _cornerDisplay = SettingsLayout.Combo([]);
+    private readonly ComboBox[] _corners = [.. Enum.GetValues<Corner>().Select(_ => SettingsLayout.Combo([.. CornerNames]))];
+    private readonly Border[] _cornerMarks = [.. Enum.GetValues<Corner>().Select(_ => new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(2) })];
+    private readonly ComboBox _cornerDelay = SettingsLayout.Combo([.. CornerDelays.Select(d => $"{d} ms")]);
+    private readonly FrameworkElement _missionRows;
+    private IReadOnlyList<Chippi.UI.Displays.DisplayInfo> _cornerDisplays = [];
     private string _itemsKey = "", _tilesKey = "";
     private bool _updating, _shownAsOn;
 
@@ -143,6 +151,34 @@ public sealed class MacDesktopRows : UserControl
             _modes.Checked += (_, _) => SetSpotlight(spotlight.Modes, true);
             _modes.Unchecked += (_, _) => SetSpotlight(spotlight.Modes, false);
         }
+        _missionKeys = new ShortcutSetting("Mission Control", module.EditMissionShortcut);
+        AutomationProperties.SetName(_cornerDisplay, "Display");
+        AutomationProperties.SetName(_cornerDelay, "Delay");
+        _missionRows = new StackPanel
+        {
+            Children =
+            {
+                SettingsLayout.Section("Mission Control"),
+                SettingsLayout.Card(
+                    SettingsLayout.Row("Shortcut", _missionKeys),
+                    SettingsLayout.Row("Desktops row", _desktops)),
+                SettingsLayout.Section("Hot corners"),
+                SettingsLayout.Card(
+                    SettingsLayout.Row("Display", _cornerDisplay),
+                    CornerGrid(),
+                    SettingsLayout.Row("Delay", _cornerDelay),
+                    SettingsLayout.Row("Only with Ctrl held", _cornerCtrl)),
+            },
+        };
+        Hook(_desktops, on => s => s with { MissionDesktops = on });
+        Hook(_cornerCtrl, on => s => s with { CornerCtrl = on });
+        _cornerDelay.SelectionChanged += (_, _) => Save(s => s with { CornerDelay = CornerDelays[Math.Max(0, _cornerDelay.SelectedIndex)] });
+        _cornerDisplay.SelectionChanged += (_, _) => { if (!_updating) Refresh(); };
+        foreach (var corner in Enum.GetValues<Corner>())
+        {
+            var picked = corner;
+            _corners[(int)corner].SelectionChanged += (_, _) => SaveCorner(picked, (CornerAction)Math.Max(0, _corners[(int)picked].SelectedIndex));
+        }
         var content = new StackPanel
         {
             Children =
@@ -154,6 +190,7 @@ public sealed class MacDesktopRows : UserControl
                 _tileRows,
                 _dockRows,
                 _launchpadRows,
+                _missionRows,
             },
         };
         if (_spotlightRows is not null)
@@ -301,6 +338,7 @@ public sealed class MacDesktopRows : UserControl
             Set(_launchpadTile, s.LaunchpadTile);
             _resetLayout.IsEnabled = s.LaunchpadOrder is not null;
             Dim(_launchpadRows, s.IsMac);
+            RefreshCorners(s);
             if (_module.Spotlight is { } spotlight && _spotlightRows is not null && _spotlightKeys is not null)
             {
                 _spotlightRows.Visibility = spotlight.Shown ? Visibility.Visible : Visibility.Collapsed;
@@ -594,6 +632,99 @@ public sealed class MacDesktopRows : UserControl
     {
         _shownAsOn = true;
         Refresh();
+    }
+
+    // ----- Mission Control and hot corners -----
+
+    /// <summary>What each corner can run, in <see cref="CornerAction"/>'s order.</summary>
+    internal static readonly string[] CornerNames = ["None", "Mission Control", "Show desktop", "Launchpad", "Spotlight", "Control Center", "Lock screen", "Sleep display"];
+
+    internal static readonly int[] CornerDelays = [0, 100, 250, 500, 1000];
+
+    /// <summary>The four corners around a display: the left two on the left, the right two on the right, each lit when set.</summary>
+    private FrameworkElement CornerGrid()
+    {
+        var grid = new Grid { Margin = new Thickness(16, 12, 16, 12) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var screen = new Grid { Height = 132, Width = 220, Margin = new Thickness(16, 0, 16, 0) };
+        var face = new Border { CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(5) };
+        face.SetResourceReference(Border.BackgroundProperty, "WindowBackgroundBrush");
+        face.SetResourceReference(Border.BorderBrushProperty, "BorderStrongBrush");
+        screen.Children.Add(face);
+        Grid.SetColumn(screen, 1);
+        Grid.SetRowSpan(screen, 2);
+        grid.Children.Add(screen);
+        foreach (var corner in Enum.GetValues<Corner>())
+        {
+            var combo = _corners[(int)corner];
+            bool left = corner is Corner.TopLeft or Corner.BottomLeft, top = corner is Corner.TopLeft or Corner.TopRight;
+            AutomationProperties.SetName(combo, corner switch
+            {
+                Corner.TopLeft => "Top left",
+                Corner.TopRight => "Top right",
+                Corner.BottomLeft => "Bottom left",
+                _ => "Bottom right",
+            });
+            combo.VerticalAlignment = top ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+            Grid.SetColumn(combo, left ? 0 : 2);
+            Grid.SetRow(combo, top ? 0 : 1);
+            grid.Children.Add(combo);
+            var mark = _cornerMarks[(int)corner];
+            mark.HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            mark.VerticalAlignment = top ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+            mark.Margin = new Thickness(5);
+            screen.Children.Add(mark);
+        }
+        return grid;
+    }
+
+    private Chippi.UI.Displays.DisplayInfo? CornerDisplay =>
+        _cornerDisplay.SelectedIndex >= 0 && _cornerDisplay.SelectedIndex < _cornerDisplays.Count ? _cornerDisplays[_cornerDisplay.SelectedIndex] : null;
+
+    private void SaveCorner(Corner corner, CornerAction action)
+    {
+        if (_updating || CornerDisplay is not { } display)
+            return;
+        Save(s =>
+        {
+            var all = new Dictionary<string, CornerSet>(s.HotCorners ?? new Dictionary<string, CornerSet>());
+            var set = (all.TryGetValue(display.Id, out var had) ? had : new CornerSet()).With(corner, action);
+            if (set.Any)
+                all[display.Id] = set;
+            else
+                all.Remove(display.Id);
+            return s with { HotCorners = all.Count > 0 ? all : null };
+        });
+    }
+
+    private void RefreshCorners(MacDesktopSettings s)
+    {
+        _missionKeys.Show(s.MissionShortcut, _module.MissionShortcutError);
+        Set(_desktops, s.MissionDesktops);
+        Set(_cornerCtrl, s.CornerCtrl);
+        int delay = Array.IndexOf(CornerDelays, s.CornerDelay);
+        _cornerDelay.SelectedIndex = delay >= 0 ? delay : Array.IndexOf(CornerDelays, 250);
+        var displays = Chippi.UI.Displays.DisplayCatalog.Connected();
+        string? picked = CornerDisplay?.Id;
+        if (!displays.Select(d => d.Id).SequenceEqual(_cornerDisplays.Select(d => d.Id)))
+        {
+            _cornerDisplays = displays;
+            _cornerDisplay.ItemsSource = displays.Select((d, i) => $"{i + 1} · {(d.IsMain ? "Main" : d.Friendly.Length > 0 ? d.Friendly : d.Name)}").ToArray();
+        }
+        int index = picked is null ? -1 : displays.ToList().FindIndex(d => d.Id == picked);
+        _cornerDisplay.SelectedIndex = index >= 0 ? index : displays.Count > 0 ? Math.Max(0, displays.ToList().FindIndex(d => d.IsMain)) : -1;
+        _cornerDisplay.IsEnabled = displays.Count > 1;
+        var set = CornerDisplay is { } display && s.HotCorners?.TryGetValue(display.Id, out var had) == true ? had : new CornerSet();
+        foreach (var corner in Enum.GetValues<Corner>())
+        {
+            _corners[(int)corner].SelectedIndex = (int)set[corner];
+            _cornerMarks[(int)corner].SetResourceReference(Border.BackgroundProperty, set[corner] == CornerAction.None ? "BorderBrush" : "AccentBrush");
+        }
+        Dim(_missionRows, s.IsMac);
     }
 
     private void Dim(FrameworkElement rows, bool enabled)
