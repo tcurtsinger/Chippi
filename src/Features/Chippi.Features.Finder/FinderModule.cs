@@ -82,8 +82,11 @@ public sealed class FinderModule : IFeatureModule
             last.Activate();
             return;
         }
-        var model = new FinderModel(Services(_context, _thumbnails), () => _settings, Save);
-        var window = new FinderWindow(model);
+        var context = _context;
+        var thumbnails = _thumbnails;
+        var tabs = new FinderTabs(() => new FinderModel(Services(context, thumbnails), () => _settings, Save));
+        var model = tabs.Active;
+        var window = new FinderWindow(tabs);
         window.SourceInitialized += (_, _) => ShellExtras.SetAppId(new WindowInteropHelper(window).Handle, AppId);
         window.Closed += (_, _) => _windows.Remove(window);
         _windows.Add(window);

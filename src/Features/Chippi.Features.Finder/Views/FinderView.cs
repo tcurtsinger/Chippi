@@ -275,6 +275,9 @@ internal sealed class FinderView : Grid, IFinderHost
 
     internal string StatusText => _status.Text;
 
+    /// <summary>The window's own keys (its tabs'), asked first.</summary>
+    public Func<Key, ModifierKeys, bool>? WindowKey { get; set; }
+
     /// <summary>The search field, for the tests.</summary>
     internal TextBox SearchField => _search;
 
@@ -457,6 +460,8 @@ internal sealed class FinderView : Grid, IFinderHost
     public bool Key(Key key, ModifierKeys modifiers)
     {
         bool ctrl = (modifiers & ModifierKeys.Control) != 0, shift = (modifiers & ModifierKeys.Shift) != 0, alt = (modifiers & ModifierKeys.Alt) != 0;
+        if (WindowKey?.Invoke(key, modifiers) == true)
+            return true;
         switch (key)
         {
             case System.Windows.Input.Key.Left when alt:
