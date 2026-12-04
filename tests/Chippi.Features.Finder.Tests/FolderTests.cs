@@ -136,6 +136,58 @@ public sealed class FolderTests : IDisposable
         Assert.Equal(text, File.ReadAllText(JournalPath));
     }
 
+    /// <summary>Folder classes that count every write.</summary>
+    private sealed class CountingKeys(MemoryFolderKeys inner) : IFolderKeys
+    {
+        public int Writes { get; private set; }
+        public string? Default(string key) => inner.Default(key);
+        public void SetDefault(string key, string? value) { Writes++; inner.SetDefault(key, value); }
+        public void SetVerb(string key, string name, string command) { Writes++; inner.SetVerb(key, name, command); }
+        public void DeleteTree(string key) { Writes++; inner.DeleteTree(key); }
+    }
+
+    [Fact]
+    public void Turning_on_over_an_unreadable_journal_writes_nothing()
+    {
+        var memory = new MemoryFolderKeys();
+        memory.SetDefault(@"Directory\shell", "opus");
+        memory.SetDefault(@"Drive\shell", "find");
+        var keys = new CountingKeys(memory);
+        File.WriteAllText(JournalPath, "{not json");
+        var module = new FinderModule(folderKeys: () => keys) { ShellOn = () => true };
+        var context = new ModuleContext(FinderModule.Id, new Settings(), NullLogger.Instance, new Island(), new Ui()) { DataDirectory = _temp };
+        Assert.True(module.StartAsync(context, default).IsCompletedSuccessfully);
+        Assert.Equal("Change failed", module.SetOpensFolders(true));
+        Assert.Equal(0, keys.Writes);
+        Assert.Equal("opus", memory.Default(@"Directory\shell"));
+        Assert.Equal("find", memory.Default(@"Drive\shell"));
+        Assert.Equal("{not json", File.ReadAllText(JournalPath));
+        Assert.False(module.OpensFolders);
+        Assert.True(module.StopAsync(default).IsCompletedSuccessfully);
+        Assert.Equal(0, keys.Writes);
+    }
+
+    [Fact]
+    public void A_journal_Windows_wont_open_counts_as_there_and_nothing_changes()
+    {
+        // Held open with no sharing, as an access error or another program would: neither absent nor readable.
+        var memory = new MemoryFolderKeys();
+        var keys = new CountingKeys(memory);
+        var takeover = new FolderTakeover(keys, new FolderJournal(JournalPath), Exe);
+        Assert.True(takeover.TakeOver());
+        int writes = keys.Writes;
+        string saved = File.ReadAllText(JournalPath);
+        using (new FileStream(JournalPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.True(takeover.Pending);
+            Assert.Throws<IOException>(takeover.GiveBack);
+            Assert.False(new FolderTakeover(keys, new FolderJournal(JournalPath), Exe).TakeOver());
+            Assert.Equal(writes, keys.Writes);
+        }
+        Assert.Equal(FolderTakeover.Verb, memory.Default(@"Directory\shell"));
+        Assert.Equal(saved, File.ReadAllText(JournalPath));
+    }
+
     // ---- a take that fails halfway ----
 
     /// <summary>Folder classes that refuse to write one shell key, as a locked or denied key does.</summary>

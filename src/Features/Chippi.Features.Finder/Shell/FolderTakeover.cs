@@ -34,7 +34,23 @@ public sealed class FolderJournal(string path)
 {
     public string Path { get; } = path;
 
-    public bool Exists => File.Exists(Path);
+    /// <summary>
+    /// Whether a journal is there. Only "not found" counts as absent: a file Windows won't let us look at (access denied,
+    /// held open) counts as there, so nothing takes it for a clean slate.
+    /// </summary>
+    public bool Exists
+    {
+        get
+        {
+            try
+            {
+                File.GetAttributes(Path);
+                return true;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return false; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; }
+        }
+    }
 
     /// <summary>
     /// Each shell key's saved default verb (null for none); null when nothing is saved. Throws <see cref="IOException"/>
@@ -42,11 +58,13 @@ public sealed class FolderJournal(string path)
     /// </summary>
     public IReadOnlyDictionary<string, string?>? Read()
     {
-        if (!File.Exists(Path))
-            return null;
+        string text;
+        try { text = File.ReadAllText(Path); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new IOException("The folder journal can't be read", ex); }
         Dictionary<string, string?>? saved;
-        try { saved = JsonSerializer.Deserialize<Dictionary<string, string?>>(File.ReadAllText(Path)); }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or JsonException) { throw new IOException("The folder journal can't be read", ex); }
+        try { saved = JsonSerializer.Deserialize<Dictionary<string, string?>>(text); }
+        catch (JsonException ex) { throw new IOException("The folder journal can't be read", ex); }
         if (saved is null || FolderTakeover.ShellKeys.Any(k => !saved.ContainsKey(k)))
             throw new IOException("The folder journal is incomplete");
         return saved;
@@ -105,7 +123,15 @@ public sealed class FolderTakeover(IFolderKeys keys, FolderJournal journal, stri
     /// </summary>
     public bool TakeOver()
     {
-        if (!journal.Exists)
+        IReadOnlyDictionary<string, string?>? saved;
+        try { saved = journal.Read(); }
+        catch (IOException ex)
+        {
+            // A journal that's there but won't read: its originals can't be trusted or replaced, so nothing changes.
+            Log.Warn("Finder: the folder journal can't be read; leaving the folders as they are", ex);
+            return false;
+        }
+        if (saved is null)
         {
             var originals = ShellKeys.ToDictionary(k => k, k => keys.Default(k) is { } verb && verb != Verb ? verb : null);
             try { journal.Write(originals); }
