@@ -68,6 +68,9 @@ public sealed class MacDesktopModule : IFeatureModule
     /// <summary>Raised on the UI thread when the settings or the surfaces change.</summary>
     public event Action? Changed;
 
+    /// <summary>Finder's Open folders in Finder, shown with the shell's switches; set by the app before the module starts.</summary>
+    public ShellSwitch? FinderFolders { get; set; }
+
     /// <summary>Opens the home in the spot: set by the shell, which owns the panel.</summary>
     public Action OpenHome
     {

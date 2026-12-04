@@ -179,6 +179,11 @@ public partial class App : Application
             && string.Equals(Shell.Services.DataRoot, Chippi.Core.Modules.ModuleServices.DefaultDataRoot, StringComparison.OrdinalIgnoreCase)
             && File.Exists(Chippi.Features.MacDesktop.Shell.TaskbarJournal.DefaultPath))
             Chippi.Features.MacDesktop.Shell.TaskbarTakeover.Restore();
+        // Folders a crash left opening in Finder open in Explorer again while Finder isn't running to hold them.
+        if (_finder is not { IsRunning: true }
+            && string.Equals(Shell.Services.DataRoot, Chippi.Core.Modules.ModuleServices.DefaultDataRoot, StringComparison.OrdinalIgnoreCase)
+            && File.Exists(Chippi.Features.Finder.Shell.FolderJournal.DefaultPath))
+            Chippi.Features.Finder.Shell.FolderTakeover.Restore();
         Shell.ModulesStarted(arguments);
         // A hold on Print Screen no shortcut uses any more puts Windows' setting back.
         Shell.Shortcuts.Started();
@@ -190,6 +195,8 @@ public partial class App : Application
     }
 
     public ShellContext Shell { get; private set; } = null!;
+
+    private Chippi.Features.Finder.FinderModule? _finder;
 
     /// <summary>
     /// Composition root, owned by the lead. Each workstream adds its wiring in its own slot below
@@ -281,7 +288,17 @@ public partial class App : Application
             string.Equals(shell.Services.DataRoot, Chippi.Core.Modules.ModuleServices.DefaultDataRoot, StringComparison.OrdinalIgnoreCase));
         shell.Registry.Register(shell.MacDesktop);
         // Finder: the macOS shell's file browser (Shared/finder-brief.md). Its dock tile and bar item show while it runs.
-        shell.Registry.Register(new Chippi.Features.Finder.FinderModule());
+        // Open folders in Finder changes the user's folder classes only from the real profile's Chippi.exe.
+        var finder = _finder = new Chippi.Features.Finder.FinderModule(() =>
+            string.Equals(shell.Services.DataRoot, Chippi.Core.Modules.ModuleServices.DefaultDataRoot, StringComparison.OrdinalIgnoreCase)
+            && Chippi.Core.SystemIntegration.ExplorerRegistration.IsApp(Environment.ProcessPath));
+        var macDesktop = shell.MacDesktop;
+        finder.ShellOn = () => macDesktop is { IsRunning: true, Settings.IsMac: true };
+        var folders = new Chippi.Features.MacDesktop.ShellSwitch("Open folders in Finder", () => finder.IsRunning, () => finder.OpensFolders, finder.SetOpensFolders);
+        finder.Changed += folders.Raise;
+        macDesktop.FinderFolders = folders;
+        macDesktop.Changed += finder.ShellChanged;
+        shell.Registry.Register(finder);
 
 
         var windowLayouts = new Chippi.Features.WindowLayouts.WindowLayoutsModule(SnapDisplaySource.Connected);
