@@ -1374,6 +1374,16 @@ public partial class IslandPanelWindow : Window
         Step();
     }
 
+    /// <summary>
+    /// One frame of the open, page or close, read from <see cref="Clock"/>, without waiting for WPF to render one: tests
+    /// holding the clock step it themselves, since WPF slows its frames when nothing on screen changes.
+    /// </summary>
+    internal void StepFrame()
+    {
+        if (_frame is not null)
+            OnFrame(null, EventArgs.Empty);
+    }
+
     private void OnFrame(object? sender, EventArgs args)
     {
         // Let the first composition present frame zero, even on a cold open.

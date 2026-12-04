@@ -3,7 +3,6 @@
 
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using Chippi.App.Island;
 using Chippi.Core.Modules;
 
@@ -93,31 +92,18 @@ public sealed class NotchResizeTests
             panel.Clock = () => now;
             try
             {
-                // From Controls (the rail's height) to the taller page: step the clock a frame's worth at a time until a
-                // rendered frame has the shape strictly between where it started and where it's heading. The clock moves
-                // only after a frame has drawn the last step, so a runner that renders rarely can't skip past the middle.
+                // From Controls (the rail's height) to the taller page: step the clock a frame's worth at a time, and the morph
+                // with it, until the shape is strictly between where it started and where it's heading. The steps don't wait
+                // for WPF to render: with the clock held nothing changes on screen, and WPF then all but stops its frames.
                 double start = Height(panel), target = 30 + 2 + 230 + 10;
                 Assert.True(target > start + 20, $"{start}");
-                int frames = 0, stepped = 0;
-                EventHandler counted = (_, _) => frames++;
-                CompositionTarget.Rendering += counted;
-                try
+                panel.ShowPage("system-monitor");
+                for (int step = 0; step < 36 && !(Height(panel) > start + 1 && Height(panel) < target - 1); step++)
                 {
-                    panel.ShowPage("system-monitor");
-                    IslandWindowTests.PumpUntil(() =>
-                    {
-                        double h = Height(panel);
-                        if (h > start + 1 && h < target - 1)
-                            return true;
-                        if (frames > stepped)
-                        {
-                            stepped = frames;
-                            now += System.Diagnostics.Stopwatch.Frequency / 200; // 5 ms of a 180 ms page change
-                        }
-                        return false;
-                    });
+                    now += System.Diagnostics.Stopwatch.Frequency / 200; // 5 ms of a 180 ms page change
+                    panel.StepFrame();
                 }
-                finally { CompositionTarget.Rendering -= counted; }
+                Assert.InRange(Height(panel), start + 1, target - 1);
                 Assert.True(panel.IsMorphing);
                 double before = Height(panel);
 
