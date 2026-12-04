@@ -1142,7 +1142,9 @@ internal sealed class DockWindow : Window
     private DateTime _stackClosedAt;
 
     /// <summary>Opens the tile's stack over it, or closes it when it's the one open (a press on its tile closes it first).</summary>
-    internal void OpenStack(DockTile tile)
+    private int _stackOpens;
+
+    internal async void OpenStack(DockTile tile)
     {
         if (tile.Stack is not { } stack)
             return;
@@ -1155,7 +1157,13 @@ internal sealed class DockWindow : Window
             return;
         ClosePreview();
         HideLabel();
-        var entries = DockStacks.Read(stack.Folder, stack.Sort);
+        // The folder is read off the UI thread (a large Downloads or a slow share); a stack dismissed or replaced meanwhile
+        // drops the read.
+        int open = ++_stackOpens;
+        _stackKey = tile.Key;
+        var entries = await Task.Run(() => DockStacks.Read(stack.Folder, stack.Sort));
+        if (open != _stackOpens || _stackKey != tile.Key || !IsVisible || PresentationSource.FromVisual(tile) is null)
+            return;
         var card = new StackCard(stack, entries, PreviewPalette.For(ThemeManager.IsLight), Controller.OpenFolderLabel,
             (entry, pixels) => Controller.Pictures.Cached(entry.Path, entry.Modified, entry.Size, pixels), _scale);
         double grown = _dock.Settings.Magnify ? Math.Max(0, _dock.Settings.MagnifiedSize - (DockLayout.Shelf - DockLayout.Padding)) : 0;
@@ -1184,6 +1192,7 @@ internal sealed class DockWindow : Window
 
     private void CloseStack()
     {
+        _stackOpens++; // a read still under way is dropped
         var open = _stack;
         _stack = null;
         _stackKey = null;

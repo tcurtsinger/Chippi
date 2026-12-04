@@ -84,6 +84,64 @@ public sealed class DockPart2Tests
     }
 
     [Fact]
+    public void Sorting_reorders_the_newest_twelve_and_never_swaps_in_older_files()
+    {
+        string root = Directory.CreateTempSubdirectory("chippi-stack-").FullName;
+        try
+        {
+            var start = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+            Make(root, "A-oldest.txt", start); // the 13th: older than every other
+            for (int i = 0; i < 12; i++)
+                Make(root, $"Z{i:00}.{(i % 2 == 0 ? "pdf" : "png")}", start.AddHours(1 + i));
+            var newest = DockStacks.Read(root, StackSort.DateAdded).Select(e => e.Name).ToHashSet();
+            Assert.DoesNotContain("A-oldest.txt", newest);
+            foreach (var sort in new[] { StackSort.Name, StackSort.Kind })
+            {
+                var shown = DockStacks.Read(root, sort);
+                Assert.Equal(newest, shown.Select(e => e.Name).ToHashSet());
+                Assert.Equal(DockStacks.Sort(shown, sort).Select(e => e.Name), shown.Select(e => e.Name));
+            }
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    /// <summary>With CHIPPI_ISLAND_SHOTS: a press's work on a 5,000-item folder, reading it included, in dock-stacks.txt.</summary>
+    [Fact]
+    public void Time_reading_a_large_stack()
+    {
+        string? output = Environment.GetEnvironmentVariable("CHIPPI_ISLAND_SHOTS");
+        if (string.IsNullOrWhiteSpace(output))
+            return;
+        Directory.CreateDirectory(output);
+        string root = Directory.CreateTempSubdirectory("chippi-stack-large-").FullName;
+        try
+        {
+            var start = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+            for (int i = 0; i < 5000; i++)
+                Make(root, $"file{i:0000}.{(i % 4) switch { 0 => "pdf", 1 => "png", 2 => "zip", _ => "txt" }}", start.AddSeconds(i));
+            var lines = new List<string>();
+            foreach (var sort in Enum.GetValues<StackSort>())
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var entries = DockStacks.Read(root, sort);
+                double read = watch.Elapsed.TotalMilliseconds;
+                double card = 0;
+                IconStyleTests.OnSta(() =>
+                {
+                    var built = System.Diagnostics.Stopwatch.StartNew();
+                    var view = new StackCard(new DockStack(root, sort), entries, PreviewPalette.For(false), "Open in Finder", (_, _) => null);
+                    view.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    view.Arrange(new Rect(view.DesiredSize));
+                    card = built.Elapsed.TotalMilliseconds;
+                });
+                lines.Add($"5,000 items, {sort}: read {read:0.0} ms (off the UI thread), card {card:0.0} ms, total {read + card:0.0} ms");
+            }
+            File.AppendAllLines(Path.Combine(output, "dock-stacks.txt"), lines);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
     public void Only_folders_dropped_on_the_right_side_become_stacks()
     {
         IReadOnlyList<DockStack> stacks = [new(@"C:\Downloads")];

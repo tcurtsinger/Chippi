@@ -54,8 +54,8 @@ public static class DockStacks
     }
 
     /// <summary>
-    /// What <paramref name="folder"/> shows, in <paramref name="sort"/>'s order, at most <paramref name="count"/>: its files
-    /// and folders, without hidden or system ones or downloads still arriving. Empty when the folder can't be read.
+    /// What <paramref name="folder"/> shows: its newest <paramref name="count"/> files and folders in <paramref name="sort"/>'s
+    /// order, without hidden or system ones or downloads still arriving. Empty when the folder can't be read.
     /// </summary>
     public static IReadOnlyList<Entry> Read(string folder, StackSort sort, int count = Shown)
     {
@@ -70,7 +70,8 @@ public static class DockStacks
         {
             return [];
         }
-        return [.. Sort(entries, sort).Take(count)];
+        // The newest first, whatever the order: sorting by name or kind reorders those, it never swaps in older files.
+        return [.. Sort(Sort(entries, StackSort.DateAdded).Take(count), sort)];
     }
 
     public static IEnumerable<Entry> Sort(IEnumerable<Entry> entries, StackSort sort) => sort switch
