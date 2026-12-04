@@ -12,5 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Chippi.Features.MacDesktop.Tests" />
+    <!-- "Chippi" is the app and the Sandbox admin probe, which drives Force Quit's engine with the real helper (tools/Chippi.AdminProbe/ToolsCheck.cs), as Chippi.UI does. -->
+    <InternalsVisibleTo Include="Chippi" />
   </ItemGroup>
 </Project>

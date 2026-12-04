@@ -55,6 +55,19 @@ using System; using System.IO; using System.Threading;
 public static class P { public static void Main(string[] a) {
     using (var f = new FileStream(a[0], FileMode.Open, FileAccess.ReadWrite, FileShare.Read)) { Thread.Sleep(TimeSpan.FromMinutes(25)); } } }
 '@
+# Force Quit's two apps: a window that answers (started elevated below, so the probe's standard token can read it but never end it: only
+# EndApp can), and one that stops answering as soon as it shows (the probe starts that one itself, as one of the owner's own apps).
+Add-Type -OutputType WindowsApplication -OutputAssembly "$bin\fixture-quit-admin.exe" -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
+using System; using System.Windows.Forms;
+public static class P { [STAThread] public static void Main() { Application.Run(new Form { Text = "Fixture admin app", Width = 320, Height = 120 }); } }
+'@
+Add-Type -OutputType WindowsApplication -OutputAssembly "$bin\fixture-quit-hung.exe" -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
+using System; using System.Threading; using System.Windows.Forms;
+public static class P { [STAThread] public static void Main() {
+    var f = new Form { Text = "Fixture hung app", Width = 320, Height = 120 };
+    f.Shown += (s, e) => { Application.DoEvents(); Thread.Sleep(Timeout.Infinite); };
+    Application.Run(f); } }
+'@
 # The stand-in uninstaller: removes the app's program files and its Uninstall entry, leaving the leftovers a real one would. With "relaunch"
 # it copies itself to Temp, starts the copy and exits at once, as many real uninstallers do; the copy finishes the work 3 s later.
 # It notes the environment it got, so the run can report what an uninstaller sees from the helper.
@@ -120,6 +133,14 @@ New-Fixture $cleaner.updateOld 3072; New-Fixture $cleaner.deliveryOld 1024; New-
 New-Fixture $cleaner.userTempOld 1024; New-Fixture $cleaner.userTempNew 128 $false
 $holder=Start-Process "$bin\fixture-holder.exe" -ArgumentList "`"$($cleaner.windowsTempInUse)`"" -PassThru
 
+# ---- Force Quit ----
+$quitAdmin=Start-Process "$bin\fixture-quit-admin.exe" -WorkingDirectory $bin -PassThru
+$deadline=(Get-Date).AddSeconds(15)
+while ((Get-Process -Id $quitAdmin.Id).MainWindowHandle -eq 0) {
+    if ((Get-Date) -gt $deadline) { throw 'Force Quit fixture window did not show.' }
+    Start-Sleep -Milliseconds 200
+}
+
 # ---- Uninstaller ----
 $uninstallRoot='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
 function New-App([string]$key, [string]$name, [string]$publisher, [string]$dir, [string]$mode='', [string]$hive='HKLM') {
@@ -166,4 +187,5 @@ New-Item -Path 'HKLM:\SOFTWARE\Mozilla\Mozilla Firefox' -Force | Out-Null
 New-Fixture "$env:APPDATA\Fixture User Tool\state.json" 4 $false
 
 @{ ports=@{ window=@{port=47011;pid=$window.Id}; hidden=@{port=47012;pid=$hidden.Id}; service=@{port=47013;name='ChippiFixtureSvc'} }
+   forceQuit=@{ adminPid=$quitAdmin.Id; adminPath="$bin\fixture-quit-admin.exe"; hungPath="$bin\fixture-quit-hung.exe" }
    cleaner=$cleaner; holderPid=$holder.Id; guestLabel=((whoami /groups | Select-String 'Mandatory Label') -join ' ') } | ConvertTo-Json -Depth 5 | Set-Content C:\results\fixture.json

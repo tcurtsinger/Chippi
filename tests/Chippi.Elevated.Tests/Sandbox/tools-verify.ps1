@@ -18,6 +18,10 @@ Expect ($null -eq (Get-Process -Id $fixture.ports.window.pid -ErrorAction Silent
 Expect ($null -eq (Get-Process -Id $fixture.ports.hidden.pid -ErrorAction SilentlyContinue)) 'verify: the windowless listener is still running'
 Expect ((Get-Service ChippiFixtureSvc).Status -eq 'Stopped') 'verify: the fixture service is not stopped'
 
+# Force Quit
+Expect ($null -eq (Get-Process -Id $fixture.forceQuit.adminPid -ErrorAction SilentlyContinue)) 'verify: the elevated Force Quit fixture is still running'
+Expect (@(Get-Process -Name fixture-quit-hung -ErrorAction SilentlyContinue).Count -eq 0) 'verify: the hung Force Quit fixture is still running'
+
 # Cleaner
 $c=$fixture.cleaner
 foreach ($gone in 'windowsTempOld','windowsTempNested','updateOld','deliveryOld','dumpOld','userTempOld') { Expect (!(Test-Path -LiteralPath $c.$gone)) "verify: $gone still there" }
