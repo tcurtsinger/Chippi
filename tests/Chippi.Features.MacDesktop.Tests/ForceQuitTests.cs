@@ -227,6 +227,53 @@ public sealed class ForceQuitTests
     });
 
     [Fact]
+    public void A_held_Enter_opens_the_question_once_and_ends_nothing_and_Force_quit_ends_exactly_once() => IconStyleTests.OnSta(() =>
+    {
+        foreach (int row in new[] { 0, 3 }) // one of his own apps, then one running as admin
+        {
+            var helper = new FakeHelper();
+            var rig = new Rig(Apps(), helper: helper);
+            rig.Model.Select(row);
+            rig.Lay();
+            rig.Press(rig.View, Key.Enter); // the press that opens the question, still held
+            Assert.NotNull(rig.View.Question);
+            rig.Pump();
+            var cancel = rig.View.CancelButton;
+            Assert.Same(cancel, FocusManager.GetFocusedElement(FocusManager.GetFocusScope(cancel)));
+            // Windows repeats a held key on whatever has the keyboard: neither button may act on it.
+            for (int i = 0; i < 30; i++)
+            {
+                rig.Press(rig.View.ConfirmButton, Key.Enter);
+                rig.Press(rig.View.CancelButton, Key.Enter);
+            }
+            Assert.Empty(rig.Pc.Ended);
+            Assert.Empty(helper.Ended);
+            Assert.NotNull(rig.View.Question);
+            rig.Release(Key.Enter);
+            rig.View.ConfirmButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if (row == 3)
+                helper.Answer(AdminPortState.Freed);
+            rig.Pump();
+            Assert.Equal(row == 0 ? 1 : 0, rig.Pc.Ended.Count);
+            Assert.Equal(row == 3 ? 1 : 0, helper.Ended.Count);
+        }
+    });
+
+    [Fact]
+    public void After_Enter_comes_up_Enter_on_the_question_presses_Cancel()
+    {
+        IconStyleTests.OnSta(() =>
+        {
+            var rig = new Rig(Apps());
+            rig.Press(rig.View, Key.Enter);
+            rig.Release(Key.Enter);
+            rig.Press(rig.View.CancelButton, Key.Enter);
+            Assert.Null(rig.View.Question);
+            Assert.Empty(rig.Pc.Ended);
+        });
+    }
+
+    [Fact]
     public void A_failure_shows_in_the_footer_until_the_next_change() => IconStyleTests.OnSta(() =>
     {
         var rig = new Rig(Apps(), outcome: QuitOutcome.Failed);
@@ -338,10 +385,10 @@ public sealed class ForceQuitTests
         public ForceQuitModel Model { get; }
         public ForceQuitView View { get; }
 
-        public Rig(IReadOnlyList<QuitApp> apps, bool blurred = true, QuitOutcome outcome = QuitOutcome.Done)
+        public Rig(IReadOnlyList<QuitApp> apps, bool blurred = true, QuitOutcome outcome = QuitOutcome.Done, FakeHelper? helper = null)
         {
             Pc = new FakePc(apps) { Outcome = outcome };
-            Model = new ForceQuitModel(Pc, () => null);
+            Model = new ForceQuitModel(Pc, () => helper);
             View = new ForceQuitView(Model, (path, _) => Task.FromResult<ImageSource?>(Icon(path)), blurred);
             _source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("force-quit-test") { Width = 1, Height = 1, WindowStyle = 0 }) { RootVisual = View };
             Model.Open();
@@ -354,6 +401,27 @@ public sealed class ForceQuitTests
             View.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             View.Arrange(new Rect(View.DesiredSize));
             View.UpdateLayout();
+        }
+
+        /// <summary>A key going down on <paramref name="target"/> as Windows routes it: the tunnel from the view, then, unless handled, the bubble.</summary>
+        public void Press(UIElement target, Key key)
+        {
+            var preview = new KeyEventArgs(Keyboard.PrimaryDevice, _source, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+            target.RaiseEvent(preview);
+            if (!preview.Handled)
+                target.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, _source, 0, key) { RoutedEvent = Keyboard.KeyDownEvent });
+            Lay();
+        }
+
+        public void Release(Key key) => View.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, _source, 0, key) { RoutedEvent = Keyboard.PreviewKeyUpEvent });
+
+        /// <summary>Runs what the view queued on its dispatcher (the question's focus, an end's continuation).</summary>
+        public void Pump()
+        {
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            View.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => frame.Continue = false);
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+            Lay();
         }
 
         public void Key(Key key)

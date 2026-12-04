@@ -44,11 +44,15 @@ internal sealed class ForceQuitView : UserControl
     private readonly Dictionary<string, ImageSource?> _icons = new(StringComparer.OrdinalIgnoreCase);
     private string _shortcut = "";
 
+    /// <summary>The Enter that opened the question is still down: its repeats never reach the question's buttons.</summary>
+    private bool _enterHeld;
+
     public ForceQuitView(ForceQuitModel model, Func<string, int, Task<ImageSource?>> icon, bool blurred)
     {
         _model = model;
         _icon = icon;
         Focusable = true;
+        FocusManager.SetIsFocusScope(this, true);
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         AutomationProperties.SetName(this, "Force Quit");
         _panel.BorderBrush = Edge;
@@ -94,6 +98,11 @@ internal sealed class ForceQuitView : UserControl
         SetBlurred(blurred);
         _model.Changed += Render;
         PreviewKeyDown += OnKey;
+        PreviewKeyUp += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+                _enterHeld = false;
+        };
         Render();
     }
 
@@ -119,6 +128,11 @@ internal sealed class ForceQuitView : UserControl
 
     internal bool CanForceQuit => _go.IsEnabled;
 
+    /// <summary>The question's buttons (tests): Cancel holds the keyboard when it opens.</summary>
+    internal System.Windows.Controls.Button CancelButton => _cancel;
+
+    internal System.Windows.Controls.Button ConfirmButton => _confirm;
+
     private void Render()
     {
         RenderRows();
@@ -134,8 +148,13 @@ internal sealed class ForceQuitView : UserControl
             _question.Text = $"Force quit {_model.Asking!.Name}?";
             _confirm.IsEnabled = _cancel.IsEnabled = !_model.Busy;
             _confirm.Opacity = _cancel.Opacity = _model.Busy ? 0.5 : 1;
-            if (!_model.Busy && IsLoaded)
-                Dispatcher.BeginInvoke(() => _confirm.Focus());
+            // Cancel holds the keyboard, so a stray Enter or Space never ends an app.
+            if (!_model.Busy)
+                Dispatcher.BeginInvoke(() =>
+                {
+                    FocusManager.SetFocusedElement(this, _cancel);
+                    _cancel.Focus();
+                });
         }
     }
 
@@ -220,6 +239,12 @@ internal sealed class ForceQuitView : UserControl
 
     private void OnKey(object sender, KeyEventArgs e)
     {
+        // A held Enter opens the question once; its repeats (and any press until it comes up) never press a button there.
+        if (e.Key == Key.Enter && (e.IsRepeat || _enterHeld) && _model.Asking is not null)
+        {
+            e.Handled = true;
+            return;
+        }
         switch (e.Key)
         {
             case Key.Escape when _model.Asking is not null:
@@ -243,6 +268,7 @@ internal sealed class ForceQuitView : UserControl
                 break;
             case Key.Enter when _model.Asking is null:
                 _model.Ask();
+                _enterHeld = _model.Asking is not null;
                 break;
             default:
                 return;
