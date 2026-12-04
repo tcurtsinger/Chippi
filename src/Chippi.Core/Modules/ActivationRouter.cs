@@ -11,6 +11,12 @@ public interface IModuleActivation
     /// action. Handlers run on the UI thread. Removed when the module stops. A verb belongs to one module.
     /// </summary>
     void Register(string verb, Action<IReadOnlyList<string>> handler);
+
+    /// <summary>
+    /// Runs another module's verb in this process, as a later launch would (<c>["--finder", "C:older"]</c>): the
+    /// dock's stacks open a folder in Finder this way. False when nobody owns the verb.
+    /// </summary>
+    bool Route(IReadOnlyList<string> arguments) => false;
 }
 
 /// <summary>
@@ -74,5 +80,7 @@ public sealed class ActivationRouter
     internal sealed class ModuleActivation(ActivationRouter router, string moduleId) : IModuleActivation
     {
         public void Register(string verb, Action<IReadOnlyList<string>> handler) => router.Register(moduleId, verb, handler);
+
+        public bool Route(IReadOnlyList<string> arguments) => router.TryRoute(arguments);
     }
 }

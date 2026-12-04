@@ -11,6 +11,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using Chippi.Core.Actions;
 using Chippi.UI.Controls;
 using Chippi.UI.Themes;
 
@@ -130,18 +131,14 @@ internal sealed class DockTile : Grid
     // The menu is built from the app as it is when it opens, not as it was when the tile was made.
     private static DockApp? Current(DockWindow dock, string key) => dock.Controller.Apps.FirstOrDefault(a => a.Key == key);
 
-    public static DockTile Folder(DockWindow dock, string key, string name, string path)
+    /// <summary>The Recycle Bin: a click opens it; files dropped on it are recycled, as Explorer's Delete does.</summary>
+    public static DockTile Bin(DockWindow dock)
     {
-        bool bin = key == "bin";
         var controller = dock.Controller;
-        var tile = new DockTile(dock, key, name,
-            bin ? () => controller.Open("shell:RecycleBinFolder") : null,
-            bin ? controller.RecycleBinMenu : controller.DownloadsMenu);
-        if (!bin)
-            tile._clickMenu = true; // a click opens the stack of newest files, as the right click does
+        var tile = new DockTile(dock, "bin", "Recycle Bin", () => controller.Open("shell:RecycleBinFolder"), controller.RecycleBinMenu);
         tile.AllowDrop = true;
         tile.DragOver += (_, e) => { e.Effects = DockWindow.Files(e) is not null ? DragDropEffects.Move : DragDropEffects.None; e.Handled = true; };
-        tile.DragEnter += (_, e) => { if (DockWindow.Files(e) is not null) dock.ShowLabel(tile, bin ? "Delete" : "Move to Downloads"); };
+        tile.DragEnter += (_, e) => { if (DockWindow.Files(e) is not null) dock.ShowLabel(tile, "Delete"); };
         tile.DragLeave += (_, _) => dock.HideLabel();
         tile.Drop += (_, e) =>
         {
@@ -149,16 +146,132 @@ internal sealed class DockTile : Grid
             if (DockWindow.Files(e) is not { } files)
                 return;
             e.Handled = true;
-            if (bin) controller.Recycle(files);
-            else controller.MoveToDownloads(files);
+            controller.Recycle(files);
         };
-        tile.Load(path);
-        if (!bin)
-            tile.MouseEnter += (_, _) => DockController.PrefetchDownloadIcons();
+        tile.Load(DockController.RecycleBin);
         return tile;
     }
 
-    private bool _clickMenu;
+    /// <summary>The minimized window a slot right of the divider holds; null for every other tile.</summary>
+    public ListedWindow? Minimized { get; private set; }
+
+    private Border? _slotCard;
+
+    /// <summary>
+    /// A minimized window's slot: a card Windows draws the window's kept picture into (the dock places it every frame,
+    /// <see cref="DockLayout.SlotPicture"/>), with its app's icon in the corner. A press restores the window. It fades in.
+    /// </summary>
+    public static DockTile ForMinimized(DockWindow dock, ListedWindow window, DockApp app)
+    {
+        var controller = dock.Controller;
+        string title = window.Title.Length > 0 ? window.Title : app.Name;
+        var tile = new DockTile(dock, MinimizedKey(window.Handle), title, () => controller.Activate(window.Handle), null);
+        tile.Minimized = window;
+        tile._slotCard = new Border { Width = DockLayout.Icon, Height = DockLayout.Icon, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1) };
+        tile._art.Children.Insert(0, tile._slotCard);
+        var badge = DockLayout.SlotBadgeRect;
+        tile._image.Width = tile._image.Height = badge.Width;
+        tile._image.HorizontalAlignment = HorizontalAlignment.Left;
+        tile._image.VerticalAlignment = VerticalAlignment.Top;
+        tile._image.Margin = new Thickness(badge.X, badge.Y, 0, 0);
+        tile.Dot.Visibility = Visibility.Hidden;
+        tile.Load(controller.IconOf(app));
+        if (!Motion.IsReduced)
+        {
+            tile._art.Opacity = 0;
+            tile._art.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)));
+        }
+        return tile;
+    }
+
+    public static string MinimizedKey(nint handle) => "min:" + handle.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>How see-through the slot is now (fading in): the picture Windows draws over it follows.</summary>
+    public double SlotOpacity => _art.Opacity;
+
+    private void PaintSlot(bool light)
+    {
+        if (_slotCard is null)
+            return;
+        _slotCard.Background = new SolidColorBrush(light ? Color.FromArgb(0xD9, 0xFF, 0xFF, 0xFF) : Color.FromRgb(0x2A, 0x2A, 0x33));
+        _slotCard.BorderBrush = new SolidColorBrush(light ? Color.FromArgb(0x1F, 0x00, 0x00, 0x00) : Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
+    }
+
+    /// <summary>The folder a stack's tile holds; null for every other tile.</summary>
+    public DockStack? Stack { get; private set; }
+
+    /// <summary>
+    /// A stack: its newest file's icon (the folder's own while it's empty). A click opens it over the tile; files dropped
+    /// on it move into its folder; its menu sorts, shows and removes it.
+    /// </summary>
+    public static DockTile ForStack(DockWindow dock, DockStack stack)
+    {
+        var controller = dock.Controller;
+        DockTile? self = null;
+        var tile = new DockTile(dock, DockStacks.Key(stack.Folder), DockStacks.Name(stack.Folder), () => dock.OpenStack(self!),
+            () => controller.StackMenu(self!.Stack ?? stack));
+        self = tile;
+        tile.Stack = stack;
+        tile.AllowDrop = true;
+        tile.DragOver += (_, e) => { e.Effects = DockWindow.Files(e) is { } f && !f.Any(p => DockStacks.Same(p, tile.Stack!.Folder)) ? DragDropEffects.Move : DragDropEffects.None; e.Handled = true; };
+        tile.DragEnter += (_, e) => { if (DockWindow.Files(e) is not null) dock.ShowLabel(tile, "Move to " + tile._name); };
+        tile.DragLeave += (_, _) => dock.HideLabel();
+        tile.Drop += (_, e) =>
+        {
+            dock.HideLabel();
+            if (DockWindow.Files(e) is not { } files || files.Any(p => DockStacks.Same(p, tile.Stack!.Folder)))
+                return;
+            e.Handled = true;
+            controller.MoveInto(tile.Stack!.Folder, files);
+            tile.RefreshStack();
+        };
+        tile.Load(stack.Folder);
+        // The newest file changes as files arrive: a watcher on the folder (while the tile is on the dock) reads it again,
+        // half a second after the last change, so a download in progress doesn't read it on every write.
+        System.IO.FileSystemWatcher? watcher = null;
+        System.Windows.Threading.DispatcherTimer? settle = null;
+        tile.Loaded += (_, _) =>
+        {
+            settle ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(500), System.Windows.Threading.DispatcherPriority.Background,
+                (_, _) => { settle!.Stop(); tile.RefreshStack(); }, tile.Dispatcher);
+            try
+            {
+                watcher = new System.IO.FileSystemWatcher(tile.Stack!.Folder) { NotifyFilter = System.IO.NotifyFilters.FileName | System.IO.NotifyFilters.DirectoryName | System.IO.NotifyFilters.LastWrite };
+                System.IO.FileSystemEventHandler changed = (_, _) => tile.Dispatcher.BeginInvoke(() => { settle.Stop(); settle.Start(); });
+                watcher.Created += changed;
+                watcher.Deleted += changed;
+                watcher.Changed += changed;
+                watcher.Renamed += (_, _) => tile.Dispatcher.BeginInvoke(() => { settle.Stop(); settle.Start(); });
+                watcher.EnableRaisingEvents = true;
+            }
+            catch (Exception ex) when (ex is ArgumentException or System.IO.IOException or UnauthorizedAccessException)
+            {
+                watcher?.Dispose();
+                watcher = null; // a folder that's gone or can't be watched shows what it had
+            }
+            tile.RefreshStack();
+        };
+        tile.Unloaded += (_, _) =>
+        {
+            settle?.Stop();
+            watcher?.Dispose();
+            watcher = null;
+        };
+        return tile;
+    }
+
+    /// <summary>The stack as saved now (its order or view changed).</summary>
+    public void UpdateStack(DockStack stack) => Stack = stack;
+
+    /// <summary>Reads the stack's newest file again, off the UI thread, and shows its icon.</summary>
+    public async void RefreshStack()
+    {
+        if (Stack is not { } stack)
+            return;
+        string icon = await DockController.StackIconAsync(stack);
+        if (Stack is { } now && DockStacks.Same(now.Folder, stack.Folder))
+            UseIcon(icon);
+    }
 
     /// <summary>The Recycle Bin's tile, which anchors its Empty confirm.</summary>
     public bool IsBin => Key == "bin";
@@ -280,6 +393,11 @@ internal sealed class DockTile : Grid
     {
         if (IsDivider)
             return;
+        if (Minimized is not null)
+        {
+            PaintSlot(light);
+            return;
+        }
         bool changed = style != _style || (style == DockIconStyle.Tinted && tint != _tint);
         _style = style;
         _tint = tint;
@@ -611,8 +729,6 @@ internal sealed class DockTile : Grid
                 MarkLaunching();
             _dock.Controller.Click(now);
         }
-        else if (_clickMenu && _menu?.Invoke() is { Count: > 0 } items)
-            _dock.OpenMenu(this, items);
         else
             _click?.Invoke();
     }

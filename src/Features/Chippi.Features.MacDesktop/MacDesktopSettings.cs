@@ -15,6 +15,18 @@ public enum DockEdge { Bottom, Left, Right }
 /// <summary>How the dock draws app icons: as they are, on a dark plate, mostly desaturated on glass, or in one tint on glass.</summary>
 public enum DockIconStyle { Default, Dark, Clear, Tinted }
 
+/// <summary>Where a minimized window goes: back into its app's icon (as the taskbar), or into a slot of its own on the dock.</summary>
+public enum DockMinimize { AppIcon, Dock }
+
+/// <summary>A stack's order: newest first, by name, or by kind (extension, then name).</summary>
+public enum StackSort { DateAdded, Name, Kind }
+
+/// <summary>How a stack opens: a grid, a fan up from the tile, or a list.</summary>
+public enum StackView { Grid, Fan, List }
+
+/// <summary>A folder on the dock, right of the divider.</summary>
+public sealed record DockStack(string Folder, StackSort Sort = StackSort.DateAdded, StackView View = StackView.Grid);
+
 /// <summary>The feature's section in settings.json (<c>modules.mac-desktop</c>). See docs/mac-style/brief.md.</summary>
 public sealed record MacDesktopSettings
 {
@@ -70,13 +82,23 @@ public sealed record MacDesktopSettings
     /// <summary>Icons picked with Change icon: an app's key to the copy's file name in the module's data folder.</summary>
     public IReadOnlyDictionary<string, string>? CustomIcons { get; init; }
 
+    /// <summary>Settings › Dock › Minimize into.</summary>
+    public DockMinimize MinimizeInto { get; init; } = DockMinimize.AppIcon;
+
+    /// <summary>A press on an empty spot of the dock shows the desktop; a second brings the windows back.</summary>
+    public bool ShowDesktop { get; init; } = true;
+
+    /// <summary>The dock's folders, in order. Null until the user changes them: Downloads then.</summary>
+    public IReadOnlyList<DockStack>? Stacks { get; init; }
+
     public const int MaxRecent = 3;
 
     public const int MinMagnified = 56, MaxMagnified = 96;
 
     public void Validate()
     {
-        if (!Enum.IsDefined(Style) || !Enum.IsDefined(DockHide) || !Enum.IsDefined(DockPosition) || !Enum.IsDefined(IconStyle)
+        if (!Enum.IsDefined(Style) || !Enum.IsDefined(DockHide) || !Enum.IsDefined(DockPosition) || !Enum.IsDefined(IconStyle) || !Enum.IsDefined(MinimizeInto)
+            || (Stacks ?? []).Any(st => st is null || string.IsNullOrWhiteSpace(st.Folder) || !Enum.IsDefined(st.Sort) || !Enum.IsDefined(st.View))
             || MagnifiedSize is < MinMagnified or > MaxMagnified || (Tint is not null && Chippi.Features.MacDesktop.Dock.IconStyles.ParseTint(Tint) is null))
             throw new ArgumentException("Invalid macOS shell settings");
     }
@@ -95,6 +117,8 @@ public sealed record MacDesktopSettings
         && MagnifiedSize == other.MagnifiedSize
         && IconStyle == other.IconStyle && Tint == other.Tint && Labels == other.Labels && RecentApps == other.RecentApps
         && (Recent ?? []).SequenceEqual(other.Recent ?? [])
+        && MinimizeInto == other.MinimizeInto && ShowDesktop == other.ShowDesktop
+        && (Stacks ?? []).SequenceEqual(other.Stacks ?? []) && (Stacks is null) == (other.Stacks is null)
         && (CustomIcons ?? new Dictionary<string, string>()).OrderBy(p => p.Key).SequenceEqual((other.CustomIcons ?? new Dictionary<string, string>()).OrderBy(p => p.Key))
         && (BarItems ?? []).SequenceEqual(other.BarItems ?? []) && (BarItems is null) == (other.BarItems is null)
         && (Pins ?? []).SequenceEqual(other.Pins ?? []) && (Pins is null) == (other.Pins is null)

@@ -170,7 +170,7 @@ public sealed class FinderModule : IFeatureModule
 
     private readonly List<FinderWindow> _windows = [];
     private ModuleContext? _context;
-    private ShellThumbnails? _thumbnails;
+    private FinderThumbnails? _thumbnails;
     private CutBoard? _cut;
     private readonly ShellKinds _kinds = new();
     private readonly ShellFileOps _ops = new();
@@ -186,7 +186,7 @@ public sealed class FinderModule : IFeatureModule
     {
         _context = context;
         _settings = context.Settings.Get<FinderSettings>().Validated();
-        _thumbnails = new ShellThumbnails();
+        _thumbnails = new FinderThumbnails();
         _cut = context.Clipboard is { } clipboard ? new CutBoard(clipboard) : null;
         bool real = _realFolders();
         FolderKeys = _folderKeys?.Invoke() ?? (real ? new WindowsFolderKeys() : new MemoryFolderKeys());

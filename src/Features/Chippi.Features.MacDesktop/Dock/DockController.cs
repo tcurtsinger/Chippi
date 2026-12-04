@@ -41,6 +41,12 @@ internal sealed class DockController : IDisposable
 
     public IReadOnlyList<DockApp> Apps { get; private set; } = [];
 
+    private readonly Dictionary<nint, long> _minimizedSince = [];
+    private long _reads;
+
+    /// <summary>Each minimized window with its app while Minimize into is Dock, oldest first; else empty.</summary>
+    public IReadOnlyList<(ListedWindow Window, DockApp App)> Minimized { get; private set; } = [];
+
     /// <summary>The last apps closed that aren't pinned, shown after a divider while Recent apps is on; else empty.</summary>
     public IReadOnlyList<DockApp> Recent { get; private set; } = [];
 
@@ -175,6 +181,8 @@ internal sealed class DockController : IDisposable
         if (!recent.SequenceEqual(remembered, StringComparer.OrdinalIgnoreCase))
             recent = DockApps.Remember(remembered, before, DockApps.Compose(pins, _list.Read(includeOtherDesktops: true), AppId, Named));
         Recent = Settings.RecentApps ? DockApps.Recent(recent, Apps, DockPins.Read) : [];
+        IReadOnlyList<DockApp> all = Finder is { } finderApp ? [.. Apps, finderApp] : Apps;
+        Minimized = Settings.MinimizeInto == DockMinimize.Dock ? DockApps.Minimized(all, _minimizedSince, ++_reads) : [];
         _window?.SetApps(Apps);
         if (!recent.SequenceEqual(remembered, StringComparer.OrdinalIgnoreCase))
             Save(Settings with { Recent = recent });
@@ -317,6 +325,27 @@ internal sealed class DockController : IDisposable
         }
     }
 
+    // ----- Show desktop -----
+
+    /// <summary>Windows' own Show desktop (the taskbar's corner, Win+D): a second call brings the windows back.</summary>
+    public void ToggleDesktop()
+    {
+        try
+        {
+            var type = Type.GetTypeFromProgID("Shell.Application");
+            object? shell = type is null ? null : Activator.CreateInstance(type);
+            if (shell is null)
+                throw new InvalidOperationException("No Shell.Application");
+            try { type!.InvokeMember("ToggleDesktop", System.Reflection.BindingFlags.InvokeMethod, null, shell, null); }
+            finally { Marshal.ReleaseComObject(shell); }
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or System.Reflection.TargetInvocationException or MissingMethodException)
+        {
+            Log.Warn("macOS shell: show desktop failed", ex);
+            _window?.ShowStatus("Show desktop failed");
+        }
+    }
+
     // ----- Icons -----
 
     private string IconFolder => Path.Combine(_shell.Context.DataDirectory, DockIcons.FolderName);
@@ -399,32 +428,67 @@ internal sealed class DockController : IDisposable
         return items;
     }
 
-    /// <summary>
-    /// The stack of newest downloads, each with its file's icon (read ahead while the pointer is on the tile) and its age
-    /// ("Now", "5m", "3h", "2d").
-    /// </summary>
-    public IReadOnlyList<BarMenuItem> DownloadsMenu()
+    // ----- Stacks -----
+
+    private ShellThumbnails? _pictures;
+
+    /// <summary>The stacks' file pictures, read on threads of their own and kept, shared by every stack.</summary>
+    public ShellThumbnails Pictures => _pictures ??= new ShellThumbnails("Dock stacks");
+
+    /// <summary>The dock's stacks: the saved folders, or Downloads.</summary>
+    public IReadOnlyList<DockStack> Stacks => DockStacks.Of(Settings, Downloads);
+
+    private bool FinderRuns => _shell.Context.IsFeatureRunning(DockFinder.Feature);
+
+    /// <summary>The stack's own button: Open in Finder while Finder runs, else Open in Explorer.</summary>
+    public string OpenFolderLabel => FinderRuns ? "Open in Finder" : "Open in Explorer";
+
+    /// <summary>Opens <paramref name="folder"/> in Finder while it runs (its own verb, in this process), else in Explorer.</summary>
+    public void OpenFolder(string folder)
     {
-        var folder = Downloads;
-        var now = DateTime.UtcNow;
-        var items = DockApps.Newest(folder, 12).Select(file => new BarMenuItem(file.Name)
+        if (FinderRuns && _shell.Context.Activation.Route(["--" + DockFinder.Verb, folder]))
+            return;
+        try { _shell.Pc?.LaunchExecutable(new ExecutableLaunch(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"\"{folder}\"")); }
+        catch (ActionFailure ex)
         {
-            Run = () => Open(file.FullName),
-            Hint = DockApps.Age(now - file.LastWriteTimeUtc),
-            Icon = AppIcon.LoadAsync(file.FullName, 32) is { IsCompletedSuccessfully: true } icon ? icon.Result : null,
-        }).ToList<BarMenuItem>();
-        if (items.Count == 0)
-            items.Add(new BarMenuItem("Empty") { Enabled = false });
-        items.Add(BarMenuItem.Separator);
-        items.Add(new BarMenuItem("Open Downloads") { Run = () => Open(folder) });
-        return items;
+            Log.Warn("macOS shell: opening a stack's folder failed", ex);
+            _window?.ShowStatus("Open failed");
+        }
     }
 
-    /// <summary>Starts reading the newest downloads' icons, so the stack opens with them.</summary>
-    public static void PrefetchDownloadIcons()
+    /// <summary>What the stack's tile shows: its newest file's icon, or the folder's own (Downloads' arrow) while it's empty.</summary>
+    public static Task<string> StackIconAsync(DockStack stack) => Task.Run(() =>
+        DockStacks.Read(stack.Folder, StackSort.DateAdded, 1) is [var newest] ? newest.Path : stack.Folder);
+
+    /// <summary>A stack's right-click menu: Sort by, Show as, Open, Remove.</summary>
+    public IReadOnlyList<BarMenuItem> StackMenu(DockStack stack) =>
+    [
+        new BarMenuItem("Sort by") { Children = () => [.. Enum.GetValues<StackSort>().Select(sort => new BarMenuItem(SortLabel(sort)) { Checked = Current(stack).Sort == sort, Run = () => ChangeStack(stack.Folder, s => s with { Sort = sort }) })] },
+        new BarMenuItem("Show as") { Children = () => [.. Enum.GetValues<StackView>().Select(view => new BarMenuItem(view.ToString()) { Checked = Current(stack).View == view, Run = () => ChangeStack(stack.Folder, s => s with { View = view }) })] },
+        new BarMenuItem(OpenFolderLabel) { Run = () => OpenFolder(stack.Folder) },
+        BarMenuItem.Separator,
+        new BarMenuItem("Remove") { Run = () => RemoveStack(stack.Folder) },
+    ];
+
+    private static string SortLabel(StackSort sort) => sort switch { StackSort.Name => "Name", StackSort.Kind => "Kind", _ => "Date added" };
+
+    private DockStack Current(DockStack stack) => Stacks.FirstOrDefault(s => DockStacks.Same(s.Folder, stack.Folder)) ?? stack;
+
+    public void ChangeStack(string folder, Func<DockStack, DockStack> change) => Save(Settings with { Stacks = DockStacks.Change(Stacks, folder, change) });
+
+    public void RemoveStack(string folder) => Save(Settings with { Stacks = DockStacks.Remove(Stacks, folder) });
+
+    /// <summary>Folders dropped on the dock's right side become stacks; false when the drop holds anything but folders.</summary>
+    public bool AddStacks(IReadOnlyList<string> dropped)
     {
-        foreach (var file in DockApps.Newest(Downloads, 12))
-            _ = AppIcon.LoadAsync(file.FullName, 32);
+        if (DockStacks.Addable(dropped, Stacks, Directory.Exists) is not { } folders)
+            return false;
+        var stacks = Stacks;
+        foreach (var folder in folders)
+            stacks = DockStacks.Add(stacks, folder);
+        if (!ReferenceEquals(stacks, Stacks))
+            Save(Settings with { Stacks = stacks });
+        return true;
     }
 
     /// <summary>Whether the Recycle Bin holds anything; null when Windows can't say.</summary>
@@ -545,10 +609,9 @@ internal sealed class DockController : IDisposable
         Launch(program, string.Join(' ', files.Select(f => $"\"{f}\"")));
     }
 
-    /// <summary>Files dropped on Downloads move there; a name already taken gets " (2)", as Explorer does.</summary>
-    public void MoveToDownloads(IReadOnlyList<string> paths)
+    /// <summary>Files dropped on a stack move into its folder; a name already taken gets " (2)", as Explorer does.</summary>
+    public void MoveInto(string folder, IReadOnlyList<string> paths)
     {
-        string folder = Downloads;
         bool failed = false;
         foreach (var path in paths)
         {
@@ -565,7 +628,7 @@ internal sealed class DockController : IDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
-                Log.Warn("macOS shell: moving to Downloads failed", ex);
+                Log.Warn("macOS shell: moving into a stack failed", ex);
                 failed = true;
             }
         }
@@ -662,6 +725,8 @@ internal sealed class DockController : IDisposable
         _hooks.Clear();
         _window?.Close();
         _window = null;
+        _pictures?.Dispose();
+        _pictures = null;
     }
 
     /// <summary>The main display, where the dock sits.</summary>

@@ -304,7 +304,7 @@ public sealed class ScreenTests
             });
 
             // Windows' own pictures for one screen of files, read on Finder's two threads.
-            using var shell = new ShellThumbnails();
+            using var shell = new FinderThumbnails();
             var screen = Directory.EnumerateFiles(folder).Take(60).Select(FinderItem.Of).ToList();
             var watch = Stopwatch.StartNew();
             await Task.WhenAll(screen.Select(item => shell.GetAsync(item, 128, CancellationToken.None))).WaitAsync(TimeSpan.FromSeconds(60));

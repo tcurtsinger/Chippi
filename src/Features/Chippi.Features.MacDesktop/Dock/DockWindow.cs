@@ -12,6 +12,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using Chippi.Core.Input;
+using Chippi.Features.AppSwitcher.Windows;
 using Chippi.Features.MacDesktop.MenuBar;
 using Chippi.Features.MacDesktop.Shell;
 using Chippi.UI.Controls;
@@ -123,7 +124,11 @@ internal sealed class DockWindow : Window
         _holder.Children.Add(_shadow);
         _shelf.AllowDrop = true;
         _shelf.Drop += OnShelfDrop;
-        _shelf.DragOver += (_, e) => { e.Effects = Files(e) is { } f && f.All(IsProgram) ? DragDropEffects.Link : DragDropEffects.None; e.Handled = true; };
+        _shelf.DragOver += (_, e) =>
+        {
+            e.Effects = Files(e) is { } f && (f.All(IsProgram) || (RightSide(e.GetPosition(_root)) && f.All(Directory.Exists))) ? DragDropEffects.Link : DragDropEffects.None;
+            e.Handled = true;
+        };
         _holder.Children.Add(_shelf);
         _root.Children.Add(_holder);
         _label.Child = _labelText;
@@ -158,6 +163,18 @@ internal sealed class DockWindow : Window
             _leftAt = DateTime.UtcNow;
         };
         _root.Drop += (_, _) => Magnify(null);
+        // A press on an empty spot of the dock (no icon took it) shows the desktop.
+        foreach (var empty in new FrameworkElement[] { _shelf, _band })
+        {
+            empty.MouseLeftButtonDown += (_, e) => { if (!e.Handled) _emptyPress = true; };
+            empty.MouseLeftButtonUp += (_, e) =>
+            {
+                bool pressed = _emptyPress;
+                _emptyPress = false;
+                if (!e.Handled && pressed && _pressed is null && !_dragging)
+                    EmptyPress(e.GetPosition(_root));
+            };
+        }
 
         _watch = new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Background, (_, _) => Watch(), Dispatcher);
         // The icons and the name follow the pointer by fractions of a pixel; once they've been still this long, the ones
@@ -178,6 +195,7 @@ internal sealed class DockWindow : Window
             _backdrop = DockBackdrop.Create(ThemeManager.IsLight);
             ApplyTheme();
             Place();
+            SyncSlots();
             _watch.Start();
         };
         IsVisibleChanged += (_, _) => SyncBackdrop();
@@ -190,6 +208,8 @@ internal sealed class DockWindow : Window
             ThemeManager.ThemeChanged -= OnThemeChanged;
             _appBar?.Dispose();
             ClosePreview();
+            CloseStack();
+            CloseSlots();
             BarQuestion.Close();
             if (_menu is { IsOpen: true })
                 _menu.IsOpen = false;
@@ -238,6 +258,8 @@ internal sealed class DockWindow : Window
             tile.SetLine(_shelf.BorderBrush);
             if (tile.App is { } app && tile.Key != DockFinder.Key)
                 tile.UseIcon(Controller.IconOf(app));
+            if (tile.Stack is not null)
+                tile.RefreshStack();
             tile.SetStyle(settings.IconStyle, tint, light);
         }
     }
@@ -383,8 +405,11 @@ internal sealed class DockWindow : Window
                 wanted.Add((app.Key, () => DockTile.ForApp(this, app), tile => tile.Update(app)));
         }
         wanted.Add(("|", () => DockTile.Divider(), _ => { }));
-        wanted.Add(("downloads", () => DockTile.Folder(this, "downloads", "Downloads", DockController.Downloads), _ => { }));
-        wanted.Add(("bin", () => DockTile.Folder(this, "bin", "Recycle Bin", DockController.RecycleBin), _ => { }));
+        foreach (var (window, app) in Controller.Minimized)
+            wanted.Add((DockTile.MinimizedKey(window.Handle), () => DockTile.ForMinimized(this, window, app), _ => { }));
+        foreach (var stack in Controller.Stacks)
+            wanted.Add((DockStacks.Key(stack.Folder), () => DockTile.ForStack(this, stack), tile => tile.UpdateStack(stack)));
+        wanted.Add(("bin", () => DockTile.Bin(this), _ => { }));
 
         if (_dragging)
             return; // the drag ends with its own refresh
@@ -416,6 +441,75 @@ internal sealed class DockWindow : Window
         ApplyTheme();
         UpdateFit();
         Seat();
+        SyncSlots();
+    }
+
+    // ----- Minimized windows' slots -----
+
+    private readonly Dictionary<nint, (WindowPreview Preview, DockTile Tile)> _slots = [];
+    private readonly Dictionary<nint, (int Left, int Top, int Right, int Bottom, bool Visible, byte Opacity)> _slotPlaces = [];
+    private bool _followingSlots;
+
+    /// <summary>
+    /// Has Windows draw each minimized window's kept picture into its slot, and stops for slots that went. The pictures draw
+    /// above the dock and can't be clipped, so while any is shown they're placed again on every frame the dock draws
+    /// (magnification, sliding, a drag), from where each slot's card is drawn then.
+    /// </summary>
+    private void SyncSlots()
+    {
+        var wanted = _tiles.Where(t => t.Minimized is not null).ToDictionary(t => t.Minimized!.Handle);
+        foreach (var gone in _slots.Keys.Where(h => !wanted.TryGetValue(h, out var tile) || tile != _slots[h].Tile).ToArray())
+        {
+            _slots[gone].Preview.Dispose();
+            _slots.Remove(gone);
+            _slotPlaces.Remove(gone);
+        }
+        if (_hwnd != 0)
+            foreach (var (handle, tile) in wanted)
+                if (!_slots.ContainsKey(handle) && WindowPreview.Create(_hwnd, handle) is { } preview)
+                    _slots[handle] = (preview, tile);
+        bool follow = _slots.Count > 0;
+        if (follow && !_followingSlots)
+            CompositionTarget.Rendering += FollowSlots;
+        else if (!follow && _followingSlots)
+            CompositionTarget.Rendering -= FollowSlots;
+        _followingSlots = follow;
+        if (follow)
+            PlaceSlots();
+    }
+
+    private void FollowSlots(object? sender, EventArgs e) => PlaceSlots();
+
+    private void PlaceSlots()
+    {
+        bool shown = IsVisible && _shown;
+        foreach (var (handle, (preview, tile)) in _slots)
+        {
+            (int, int, int, int, bool, byte) place = default;
+            if (shown && tile.IsVisible && PresentationSource.FromVisual(tile) is not null)
+            {
+                var (width, height) = preview.SourceSize;
+                var picture = DockLayout.SlotPicture(width, height);
+                var drawn = tile.Art.TransformToAncestor(_root).TransformBounds(picture);
+                byte opacity = (byte)Math.Round(255 * Math.Clamp(tile.SlotOpacity, 0, 1));
+                place = ((int)Math.Round(drawn.Left * _scale), (int)Math.Round(drawn.Top * _scale), (int)Math.Round(drawn.Right * _scale), (int)Math.Round(drawn.Bottom * _scale), true, opacity);
+            }
+            if (_slotPlaces.TryGetValue(handle, out var last) && last == place)
+                continue;
+            _slotPlaces[handle] = place;
+            preview.Place(place.Item1, place.Item2, place.Item3, place.Item4, place.Item5, place.Item6);
+        }
+    }
+
+    private void CloseSlots()
+    {
+        if (_followingSlots)
+            CompositionTarget.Rendering -= FollowSlots;
+        _followingSlots = false;
+        foreach (var (preview, _) in _slots.Values)
+            preview.Dispose();
+        _slots.Clear();
+        _slotPlaces.Clear();
     }
 
     /// <summary>The red badges again, after the hidden taskbar's buttons changed.</summary>
@@ -593,6 +687,25 @@ internal sealed class DockWindow : Window
         return Horizontal
             ? inRow.X >= -reach && inRow.X <= size.Width + reach && inRow.Y >= -40 && inRow.Y <= size.Height + DockLayout.EdgeGap + 2
             : inRow.Y >= -reach && inRow.Y <= size.Height + reach;
+    }
+
+    // ----- Show desktop -----
+
+    private bool _emptyPress;
+
+    private void EmptyPress(Point at)
+    {
+        if (!_dock.Settings.ShowDesktop)
+            return;
+        var icons = _tiles.Where(t => !t.IsDivider).ToList();
+        if (icons.Count == 0)
+            return;
+        Rect Drawn(DockTile tile) => tile.Art.TransformToAncestor(_root).TransformBounds(new Rect(tile.Art.RenderSize));
+        var first = Drawn(icons[0]);
+        var last = Drawn(icons[^1]);
+        bool magnified = _band.Visibility == Visibility.Visible;
+        if (DockLayout.ShowsDesktop(Along(at), Horizontal ? first.Left : first.Top, Horizontal ? last.Right : last.Bottom, magnified))
+            _dock.ToggleDesktop();
     }
 
     // ----- The name above an icon -----
@@ -786,7 +899,7 @@ internal sealed class DockWindow : Window
         if (!_dragging && (at - _pressAt).Length < 4)
             return;
         if (tile.App is null || tile.Key == DockFinder.Key || DockApps.IsRecent(tile.App))
-            return; // Start, Finder, recent apps, Downloads and the Recycle Bin stay put
+            return; // Start, Finder, recent apps, stacks and the Recycle Bin stay put
         if (!_dragging)
         {
             // The icons settle at rest for the drag, so the gaps it opens are one slot wide. The pressed icon has just
@@ -926,6 +1039,11 @@ internal sealed class DockWindow : Window
         _dock.SettingsChanged();
     }
 
+    /// <summary>Past the divider before the stacks: where a dropped folder becomes a stack.</summary>
+    private bool RightSide(Point at) =>
+        _tiles.LastOrDefault(t => t.IsDivider && t.Key == "|") is { } divider
+        && Along(at) > Along(divider.TranslatePoint(new Point(divider.ActualWidth / 2, divider.ActualHeight / 2), _root));
+
     /// <summary>Where among the pins a program dropped from Explorer at <paramref name="at"/> goes.</summary>
     private int PinIndexAt(Point at)
     {
@@ -935,6 +1053,7 @@ internal sealed class DockWindow : Window
 
     internal void OpenMenu(DockTile tile, IReadOnlyList<BarMenuItem> items)
     {
+        CloseStack();
         ClosePreview();
         HideLabel();
         _previewDelay?.Stop();
@@ -1016,6 +1135,61 @@ internal sealed class DockWindow : Window
         preview?.Close();
     }
 
+    // ----- Stacks -----
+
+    private StackWindow? _stack;
+    private string? _stackKey, _stackClosedKey;
+    private DateTime _stackClosedAt;
+
+    /// <summary>Opens the tile's stack over it, or closes it when it's the one open (a press on its tile closes it first).</summary>
+    internal void OpenStack(DockTile tile)
+    {
+        if (tile.Stack is not { } stack)
+            return;
+        // The press that reached the tile already closed its open stack: a second press closes, it doesn't reopen.
+        if (_stackClosedKey == tile.Key && DateTime.UtcNow - _stackClosedAt < TimeSpan.FromMilliseconds(400))
+            return;
+        bool same = _stackKey == tile.Key;
+        CloseStack();
+        if (same)
+            return;
+        ClosePreview();
+        HideLabel();
+        var entries = DockStacks.Read(stack.Folder, stack.Sort);
+        var card = new StackCard(stack, entries, PreviewPalette.For(ThemeManager.IsLight), Controller.OpenFolderLabel,
+            (entry, pixels) => Controller.Pictures.Cached(entry.Path, entry.Modified, entry.Size, pixels), _scale);
+        double grown = _dock.Settings.Magnify ? Math.Max(0, _dock.Settings.MagnifiedSize - (DockLayout.Shelf - DockLayout.Padding)) : 0;
+        var anchor = Edge switch
+        {
+            DockEdge.Left => tile.PointToScreen(new Point(tile.ActualWidth + grown, tile.ActualHeight / 2)),
+            DockEdge.Right => tile.PointToScreen(new Point(-grown, tile.ActualHeight / 2)),
+            _ => tile.PointToScreen(new Point(tile.ActualWidth / 2, -grown)),
+        };
+        string folder = stack.Folder;
+        var window = new StackWindow(card, anchor, Edge, _scale, Controller.Pictures, Controller.Open, () => Controller.OpenFolder(folder));
+        window.Closed += (_, _) =>
+        {
+            if (_stack != window)
+                return;
+            _stack = null;
+            _stackClosedKey = _stackKey;
+            _stackClosedAt = DateTime.UtcNow;
+            _stackKey = null;
+            tile.RefreshStack();
+        };
+        _stack = window;
+        _stackKey = tile.Key;
+        window.Show();
+    }
+
+    private void CloseStack()
+    {
+        var open = _stack;
+        _stack = null;
+        _stackKey = null;
+        open?.Close();
+    }
+
     // ----- Drops from Explorer -----
 
     internal static IReadOnlyList<string>? Files(DragEventArgs e) =>
@@ -1027,7 +1201,15 @@ internal sealed class DockWindow : Window
     /// <summary>Programs and shortcuts dropped between the icons are pinned there.</summary>
     private void OnShelfDrop(object sender, DragEventArgs e)
     {
-        if (e.Handled || Files(e) is not { } files || !files.All(IsProgram))
+        if (e.Handled || Files(e) is not { } files)
+            return;
+        // Folders dropped right of the divider become stacks.
+        if (RightSide(e.GetPosition(_root)) && _dock.AddStacks(files))
+        {
+            e.Handled = true;
+            return;
+        }
+        if (!files.All(IsProgram))
             return;
         e.Handled = true;
         int at = PinIndexAt(e.GetPosition(_root));

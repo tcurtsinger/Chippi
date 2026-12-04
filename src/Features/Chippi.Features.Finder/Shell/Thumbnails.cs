@@ -3,7 +3,6 @@
 
 using System.Collections.Concurrent;
 using System.Windows.Media;
-using Chippi.Core.Diagnostics;
 using Chippi.Features.Finder.Engine;
 
 namespace Chippi.Features.Finder.Shell;
@@ -18,94 +17,17 @@ public interface IThumbnails
     Task<ImageSource?> GetAsync(FinderItem item, int pixels, CancellationToken cancel);
 }
 
-/// <summary>
-/// Reads Shell pictures (<c>IShellItemImageFactory</c>) on two STA threads of its own. The newest request goes first, so
-/// what scrolled into view loads before what scrolled past; a cancelled one is skipped. The last 2,000 are kept.
-/// </summary>
-public sealed class ShellThumbnails : IThumbnails, IDisposable
+/// <summary>Finder's items' pictures, from the shared reader (<see cref="Chippi.UI.Controls.ShellThumbnails"/>).</summary>
+public sealed class FinderThumbnails : IThumbnails, IDisposable
 {
-    private const int Workers = 2, Kept = 2000;
+    private readonly Chippi.UI.Controls.ShellThumbnails _shell = new("Finder thumbnails");
 
-    private readonly Lock _gate = new();
-    private readonly LinkedList<Request> _queue = new(); // newest first
-    private readonly SemaphoreSlim _ready = new(0);
-    private readonly ConcurrentDictionary<string, ImageSource?> _cache = new();
-    private readonly ConcurrentQueue<string> _order = new();
-    private readonly CancellationTokenSource _stop = new();
-    private readonly List<Thread> _threads = [];
+    public ImageSource? Cached(FinderItem item, int pixels) => _shell.Cached(item.Path, item.Modified, item.Size, pixels);
 
-    public ShellThumbnails()
-    {
-        for (int i = 0; i < Workers; i++)
-        {
-            var thread = new Thread(Work) { IsBackground = true, Name = $"Finder thumbnails {i + 1}" };
-            thread.SetApartmentState(ApartmentState.STA);
-            thread.Start();
-            _threads.Add(thread);
-        }
-    }
+    public Task<ImageSource?> GetAsync(FinderItem item, int pixels, CancellationToken cancel) =>
+        _shell.GetAsync(item.Path, item.Modified, item.Size, pixels, cancel);
 
-    private static string Key(FinderItem item, int pixels) => $"{item.Path}|{item.Modified.Ticks}|{item.Size}|{pixels}";
-
-    public ImageSource? Cached(FinderItem item, int pixels) => _cache.TryGetValue(Key(item, pixels), out var image) ? image : null;
-
-    public Task<ImageSource?> GetAsync(FinderItem item, int pixels, CancellationToken cancel)
-    {
-        string key = Key(item, pixels);
-        if (_cache.TryGetValue(key, out var cached))
-            return Task.FromResult(cached);
-        var request = new Request(item.Path, pixels, key, cancel, new TaskCompletionSource<ImageSource?>(TaskCreationOptions.RunContinuationsAsynchronously));
-        lock (_gate)
-            _queue.AddFirst(request);
-        _ready.Release();
-        return request.Done.Task;
-    }
-
-    private void Work()
-    {
-        while (!_stop.IsCancellationRequested)
-        {
-            try { _ready.Wait(_stop.Token); }
-            catch (OperationCanceledException) { return; }
-            Request? next;
-            lock (_gate)
-            {
-                next = _queue.First?.Value;
-                if (next is not null)
-                    _queue.RemoveFirst();
-            }
-            if (next is null)
-                continue;
-            if (next.Cancel.IsCancellationRequested)
-            {
-                next.Done.TrySetCanceled(next.Cancel);
-                continue;
-            }
-            ImageSource? image = null;
-            try { image = ShellNative.Image(next.Path, next.Pixels, iconOnly: false); }
-            catch (Exception ex) { Log.Warn("Finder: reading a picture failed", ex); }
-            if (_cache.TryAdd(next.Key, image))
-            {
-                _order.Enqueue(next.Key);
-                while (_order.Count > Kept && _order.TryDequeue(out string? old))
-                    _cache.TryRemove(old, out _);
-            }
-            next.Done.TrySetResult(image);
-        }
-    }
-
-    public void Dispose()
-    {
-        _stop.Cancel();
-        lock (_gate)
-        {
-            foreach (var request in _queue)
-                request.Done.TrySetCanceled();
-            _queue.Clear();
-        }
-    }
-
-    private sealed record Request(string Path, int Pixels, string Key, CancellationToken Cancel, TaskCompletionSource<ImageSource?> Done);
+    public void Dispose() => _shell.Dispose();
 }
 
 /// <summary>What kind of file an item is, as Explorer names it ("PNG File"). Tests pass a fake.</summary>
