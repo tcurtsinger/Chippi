@@ -149,6 +149,13 @@ public sealed class ScreenTests
             Settle(view);
             Save(Desktop(view), Path.Combine(output, $"finder-quicklook-card-{theme}.png"));
             view.Overlay(null);
+            // A search as you type: the field, its scope bar and the results.
+            model.SetView(ViewMode.List);
+            view.SearchField.Text = "Trip photos";
+            WpfTestThread.Wait(model.SearchAsync("Trip photos"));
+            model.Click(1, false, false);
+            Settle(view);
+            Save(Desktop(view), Path.Combine(output, $"finder-search-{theme}.png"));
         });
     }
 
@@ -266,6 +273,34 @@ public sealed class ScreenTests
                     lines.Add($"scroll {mode}, 150 steps of 40: layout mean {layout.Average():0.0} ms, p95 {P95(layout):0.0}, max {layout.Max():0.0}; " +
                         $"with a frame rendered offscreen mean {frames.Average():0.0} ms, p95 {P95(frames):0.0}, max {frames.Max():0.0}, over 16.7 ms: {frames.Count(f => f > 16.7)}");
                 }
+
+                // Search as you type: a stand-in index over these 5,000 names (Windows' own index is timed only on a real PC),
+                // from each query to its results in a rendered frame.
+                var names = model.Items.ToList();
+                var searching = new FinderModel(real with { Search = new Fixture.FakeSearch(_ => names) }, () => new FinderSettings { DefaultView = ViewMode.List }, _ => { });
+                var results = View(searching);
+                WpfTestThread.Wait(searching.OpenAsync(folder));
+                Settle(results);
+                foreach (var query in new[] { "F", "Fi", "File 1", "File 12", "File 123" })
+                {
+                    clock.Restart();
+                    WpfTestThread.Wait(searching.SearchAsync(query));
+                    Settle(results);
+                    Frame(results);
+                    lines.Add($"search \"{query}\" ({searching.Items.Count:N0} found): {clock.Elapsed.TotalMilliseconds:0} ms");
+                }
+                searching.Dispose();
+
+                // A new tab: its model, its view and the folder read, to a filled frame.
+                using var tabs = new FinderTabs(() => new FinderModel(real, () => new FinderSettings(), _ => { }));
+                WpfTestThread.Wait(tabs.Active.OpenAsync(folder));
+                clock.Restart();
+                var tab = tabs.New();
+                WpfTestThread.Wait(tab.ReloadAsync());
+                var tabView = View(tab);
+                Settle(tabView);
+                Frame(tabView);
+                lines.Add($"new tab at 5,000: {clock.Elapsed.TotalMilliseconds:0} ms");
             });
 
             // Windows' own pictures for one screen of files, read on Finder's two threads.

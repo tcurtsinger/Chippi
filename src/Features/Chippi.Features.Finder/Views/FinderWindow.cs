@@ -22,16 +22,19 @@ internal sealed class FinderWindow : Window
     private const int WM_NCHITTEST = 0x84, WM_NCMOUSEMOVE = 0xA0, WM_NCLBUTTONDOWN = 0xA1, WM_NCLBUTTONUP = 0xA2, WM_NCMOUSELEAVE = 0x2A2;
     private const int HTMAXBUTTON = 9;
 
-    private readonly FinderModel _model;
+    private readonly FinderTabs _tabs;
     private readonly Border _root = new();
+    private readonly Dictionary<FinderModel, FinderView> _views = [];
     private FinderView _view = null!;
+    private TabStrip? _strip;
+    private nint _handle;
     private LazyQuickLook? _look;
     private bool _glass, _light, _maximizePressed;
 
-    public FinderWindow(FinderModel model)
+    public FinderWindow(FinderTabs tabs)
     {
-        _model = model;
-        var settings = model.Settings;
+        _tabs = tabs;
+        var settings = tabs.Active.Settings;
         Title = "Finder";
         Width = settings.Width;
         Height = settings.Height;
@@ -54,8 +57,9 @@ internal sealed class FinderWindow : Window
         Build();
         SourceInitialized += (_, _) =>
         {
-            var handle = new WindowInteropHelper(this).Handle;
-            _model.Owner = () => handle;
+            var handle = _handle = new WindowInteropHelper(this).Handle;
+            foreach (var model in _tabs.All)
+                model.Owner = () => handle;
             var source = HwndSource.FromHwnd(handle);
             source?.AddHook(OnHook);
             if (_glass && source?.CompositionTarget is { } target)
@@ -68,7 +72,7 @@ internal sealed class FinderWindow : Window
         };
         StateChanged += (_, _) => OnStateChanged();
         Activated += (_, _) => _view.Focus();
-        _model.Changed += OnModelChanged;
+        _tabs.Changed += OnTabs;
         ThemeManager.ThemeChanged += OnTheme;
         OnStateChanged();
     }
@@ -76,7 +80,75 @@ internal sealed class FinderWindow : Window
     /// <summary>The window's content, for the tests.</summary>
     internal FinderView View => _view;
 
-    private void OnModelChanged() => Title = _model.Title;
+    /// <summary>The window's tabs, for the tests.</summary>
+    internal FinderTabs Tabs => _tabs;
+
+    /// <summary>A tab was added, closed or switched to, or a tab's folder changed: the strip and the showing view follow.</summary>
+    private void OnTabs()
+    {
+        if (_tabs.Active != _view.Model)
+            ShowTab();
+        _strip?.Show();
+        Title = _tabs.Active.Title;
+    }
+
+    /// <summary>The showing tab's view: made the first time, kept while the tab is open, with the strip under its toolbar.</summary>
+    private void ShowTab()
+    {
+        foreach (var gone in _views.Keys.Except(_tabs.All).ToList())
+            _views.Remove(gone);
+        var model = _tabs.Active;
+        var handle = _handle;
+        model.Owner = () => handle;
+        if (!_views.TryGetValue(model, out var view))
+        {
+            view = new FinderView(model, _palette, _glass)
+            {
+                Minimize = () => WindowState = WindowState.Minimized,
+                Maximize = () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized,
+                Close = Close,
+                WindowKey = OnWindowKey,
+            };
+            _views[model] = view;
+        }
+        if (_view is { } old)
+            old.TabsHost.Content = null;
+        _look?.Close(); // Quick Look belongs to the view it opened from
+        _look = new LazyQuickLook(this);
+        _view = view;
+        view.QuickLook = _look;
+        view.TabsHost.Content = _strip;
+        view.ShowMaximized(WindowState == WindowState.Maximized);
+        _root.Child = view;
+        Title = model.Title;
+        if (IsActive)
+            view.Focus();
+    }
+
+    /// <summary>The tabs' keys: Ctrl+T, Ctrl+W, Ctrl+Tab and Ctrl+Shift+Tab.</summary>
+    private bool OnWindowKey(System.Windows.Input.Key key, System.Windows.Input.ModifierKeys modifiers)
+    {
+        if ((modifiers & System.Windows.Input.ModifierKeys.Control) == 0 || (modifiers & System.Windows.Input.ModifierKeys.Alt) != 0)
+            return false;
+        bool shift = (modifiers & System.Windows.Input.ModifierKeys.Shift) != 0;
+        switch (key)
+        {
+            case System.Windows.Input.Key.T when !shift:
+                _tabs.New();
+                return true;
+            case System.Windows.Input.Key.W when !shift:
+                if (!_tabs.Close())
+                    Close();
+                return true;
+            case System.Windows.Input.Key.Tab when _tabs.All.Count > 1:
+                _tabs.Step(shift ? -1 : 1);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private FinderPalette _palette = null!;
 
     private void Build()
     {
@@ -92,18 +164,14 @@ internal sealed class FinderWindow : Window
             UseAeroCaptionButtons = false,
             CornerRadius = new CornerRadius(0),
         });
-        _view = new FinderView(_model, palette, _glass)
-        {
-            Minimize = () => WindowState = WindowState.Minimized,
-            Maximize = () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized,
-            Close = Close,
-        };
-        _look = new LazyQuickLook(this);
-        _view.QuickLook = _look;
-        _view.ShowMaximized(WindowState == WindowState.Maximized);
-        _root.Child = _view;
-        if (IsActive)
-            _view.Focus();
+        _palette = palette;
+        // A theme or glass change builds every tab's view again, as each is shown.
+        if (_view is { } old)
+            old.TabsHost.Content = null;
+        _views.Clear();
+        _view = null!;
+        _strip = new TabStrip(_tabs, palette);
+        ShowTab();
     }
 
     private void OnTheme(object? sender, EventArgs e)
@@ -132,15 +200,15 @@ internal sealed class FinderWindow : Window
         bool maximized = WindowState == WindowState.Maximized;
         var bounds = maximized ? RestoreBounds : new Rect(Left, Top, ActualWidth, ActualHeight);
         if (!bounds.IsEmpty)
-            _model.SetBounds(bounds.Left, bounds.Top, bounds.Width, bounds.Height, maximized);
+            _tabs.Active.SetBounds(bounds.Left, bounds.Top, bounds.Width, bounds.Height, maximized);
     }
 
     protected override void OnClosed(EventArgs e)
     {
         ThemeManager.ThemeChanged -= OnTheme;
-        _model.Changed -= OnModelChanged;
+        _tabs.Changed -= OnTabs;
         _look?.Close();
-        _model.Dispose();
+        _tabs.Dispose();
         base.OnClosed(e);
     }
 
