@@ -185,7 +185,7 @@ internal sealed class DockWindow : Window
                 return;
             e.Handled = true;
             var at = e.GetPosition(_root);
-            bool show = _endPress.Release(OverShelf(e.GetPosition(_row)) && AtEnd(at, out _, out _));
+            bool show = _endPress.Release(OverShelf(e.GetPosition(_row)) && AtEnd(at, out double _, out double _));
             if (_root.IsMouseCaptured)
                 _root.ReleaseMouseCapture();
             if (show)
