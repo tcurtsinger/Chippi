@@ -223,6 +223,24 @@ public sealed class DockPart2Tests
         Assert.False(DockLayout.ShowsDesktop(300, 100, 900, onIcon: true, magnified: false));
     }
 
+    [Fact]
+    public void An_end_press_let_go_off_the_dock_or_lost_never_finishes_on_a_later_press()
+    {
+        var press = new DockLayout.EndPress();
+        press.Press();
+        Assert.False(press.Release(atEnd: false)); // dragged off the dock and let go there
+        Assert.False(press.Held);
+        Assert.False(press.Release(atEnd: true)); // the next icon's release doesn't show the desktop
+
+        press.Press();
+        press.Cancel(); // another window took the mouse
+        Assert.False(press.Release(atEnd: true));
+
+        press.Press();
+        Assert.True(press.Release(atEnd: true)); // pressed and let go on the end
+        Assert.False(press.Held);
+    }
+
     // ----- Minimized windows -----
 
     [Theory]

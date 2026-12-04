@@ -24,6 +24,27 @@ public static class DockLayout
     public static bool ShowsDesktop(double along, double restStart, double restEnd, bool onIcon, bool magnified) =>
         along < restStart || along > restEnd || (!onIcon && !magnified);
 
+    /// <summary>
+    /// A press on the dock's end, from press to release. It shows the desktop only when let go on an end; let go anywhere
+    /// else, or lost (another window took the mouse), it's over, so a later press elsewhere never finishes it.
+    /// </summary>
+    public sealed class EndPress
+    {
+        public bool Held { get; private set; }
+
+        public void Press() => Held = true;
+
+        /// <summary>The release: true when it shows the desktop. Always ends the press.</summary>
+        public bool Release(bool atEnd)
+        {
+            bool held = Held;
+            Held = false;
+            return held && atEnd;
+        }
+
+        public void Cancel() => Held = false;
+    }
+
     /// <summary>How far past each end of the shelf a press still counts as the dock's end while the icons are magnified.</summary>
     public const double EndReach = 24;
 

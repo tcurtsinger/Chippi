@@ -174,16 +174,24 @@ internal sealed class DockWindow : Window
                 return;
             Chippi.Core.Diagnostics.Log.Info($"macOS shell: end press at {Along(at):0} (icons rest {start:0} to {end:0}) over {Under(e.OriginalSource)}");
             e.Handled = true;
-            _endPress = true;
+            _endPress.Press();
+            // Held through the release, wherever it is: a release off the dock still ends the press.
+            if (!_root.CaptureMouse())
+                _endPress.Cancel();
         };
         _root.PreviewMouseLeftButtonUp += (_, e) =>
         {
-            if (!_endPress)
+            if (!_endPress.Held)
                 return;
-            _endPress = false;
             e.Handled = true;
-            _dock.ToggleDesktop();
+            var at = e.GetPosition(_root);
+            bool show = _endPress.Release(OverShelf(e.GetPosition(_row)) && AtEnd(at, out _, out _));
+            if (_root.IsMouseCaptured)
+                _root.ReleaseMouseCapture();
+            if (show)
+                _dock.ToggleDesktop();
         };
+        _root.LostMouseCapture += (_, _) => _endPress.Cancel();
         foreach (var empty in new FrameworkElement[] { _shelf, _band })
         {
             empty.MouseLeftButtonDown += (_, e) => { if (!e.Handled) _emptyPress = true; };
@@ -716,7 +724,7 @@ internal sealed class DockWindow : Window
 
     private bool _emptyPress;
 
-    private bool _endPress;
+    private readonly DockLayout.EndPress _endPress = new();
 
     /// <summary>A press between icons (the ends are taken earlier, <see cref="AtEnd"/>): only at rest.</summary>
     private void EmptyPress(Point at)
