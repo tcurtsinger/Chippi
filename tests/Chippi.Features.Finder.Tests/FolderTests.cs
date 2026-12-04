@@ -4,6 +4,8 @@
 using System.IO;
 using Chippi.Core.Island;
 using Chippi.Core.Modules;
+using System.Runtime.InteropServices;
+using Chippi.Core.SystemIntegration;
 using Chippi.Features.Finder.Shell;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -15,6 +17,7 @@ namespace Chippi.Features.Finder.Tests;
 /// </summary>
 public sealed class FolderTests : IDisposable
 {
+    private const string Exe = @"C:\Chippi\Chippi.exe";
     private const string Command = "\"C:\\Chippi\\Chippi.exe\" --finder \"%1\"";
     private readonly string _temp = Directory.CreateTempSubdirectory("chippi-finder-folders-").FullName;
 
@@ -31,7 +34,7 @@ public sealed class FolderTests : IDisposable
         var keys = new MemoryFolderKeys();
         keys.SetDefault(@"Drive\shell", "find");
         var journal = new FolderJournal(JournalPath);
-        var takeover = new FolderTakeover(keys, journal, Command);
+        var takeover = new FolderTakeover(keys, journal, Exe);
         Assert.True(takeover.TakeOver());
         Assert.Equal(FolderTakeover.Verb, keys.Default(@"Directory\shell"));
         Assert.Equal(FolderTakeover.Verb, keys.Default(@"Drive\shell"));
@@ -52,7 +55,7 @@ public sealed class FolderTests : IDisposable
     public void A_default_the_user_changed_since_is_kept()
     {
         var keys = new MemoryFolderKeys();
-        var takeover = new FolderTakeover(keys, new FolderJournal(JournalPath), Command);
+        var takeover = new FolderTakeover(keys, new FolderJournal(JournalPath), Exe);
         takeover.TakeOver();
         keys.SetDefault(@"Directory\shell", "opus");
         takeover.GiveBack();
@@ -65,7 +68,7 @@ public sealed class FolderTests : IDisposable
     {
         File.WriteAllText(Path.Combine(_temp, "blocked"), "");
         var keys = new MemoryFolderKeys();
-        var takeover = new FolderTakeover(keys, new FolderJournal(Path.Combine(_temp, "blocked", "folder-verbs.json")), Command);
+        var takeover = new FolderTakeover(keys, new FolderJournal(Path.Combine(_temp, "blocked", "folder-verbs.json")), Exe);
         Assert.False(takeover.TakeOver());
         Assert.Null(keys.Default(@"Directory\shell"));
         Assert.Empty(keys.Commands);
@@ -77,14 +80,122 @@ public sealed class FolderTests : IDisposable
         var keys = new MemoryFolderKeys();
         keys.SetVerb(@"Directory\shell\ChippiFinder", "Open in Finder", Command);
         keys.SetDefault(@"Directory\shell", FolderTakeover.Verb);
-        new FolderTakeover(keys, new FolderJournal(JournalPath), Command).GiveBack();
+        new FolderTakeover(keys, new FolderJournal(JournalPath), Exe).GiveBack();
         Assert.Null(keys.Default(@"Directory\shell"));
         Assert.Empty(keys.Commands);
     }
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint CommandLineToArgvW(string line, out int count);
+
+    [DllImport("kernel32.dll")]
+    private static extern nint LocalFree(nint memory);
+
+    /// <summary>A command line split as Windows hands it to a program (and .NET reads its arguments).</summary>
+    private static string[] Argv(string line)
+    {
+        nint argv = CommandLineToArgvW(line, out int count);
+        Assert.NotEqual(0, argv);
+        try { return [.. Enumerable.Range(0, count).Select(i => Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv, i * nint.Size))!)]; }
+        finally { LocalFree(argv); }
+    }
+
+    [Theory]
+    [InlineData(@"Drive\shell", @"C:\")]
+    [InlineData(@"Drive\shell", @"E:\")]
+    [InlineData(@"Directory\shell", @"C:\Users\me\My Folder")]
+    [InlineData(@"Directory\shell", @"D:\Games and stuff\Saves")]
+    public void The_expanded_command_hands_Finder_the_path(string shell, string path)
+    {
+        string line = FolderTakeover.CommandFor(@"C:\Program Files\Chippi\Chippi.exe", shell).Replace("%1", path);
+        Assert.Equal([@"C:\Program Files\Chippi\Chippi.exe", "--finder", path], Argv(line));
+    }
+
     [Fact]
-    public void The_command_opens_the_folder_with_the_finder_verb() =>
-        Assert.Equal("\"C:\\Chippi\\Chippi.exe\" --finder \"%1\"", FolderTakeover.CommandFor(@"C:\Chippi\Chippi.exe"));
+    public void A_quoted_drive_root_would_arrive_with_a_quote() =>
+        // Why the drive's %1 goes unquoted, and why Finder still reads C:" as the root.
+        Assert.Equal("C:\"", Argv("\"C:\\Chippi.exe\" --finder \"C:\\\"")[2]);
+
+    // ---- reading the journal ----
+
+    [Theory]
+    [InlineData("{not json")]
+    [InlineData("{\"Directory\\\\shell\": null}")]
+    [InlineData("null")]
+    public void An_unreadable_journal_is_kept_and_nothing_changes(string text)
+    {
+        var keys = new MemoryFolderKeys();
+        var takeover = new FolderTakeover(keys, new FolderJournal(JournalPath), Exe);
+        keys.SetDefault(@"Drive\shell", "find");
+        Assert.True(takeover.TakeOver());
+        File.WriteAllText(JournalPath, text);
+        Assert.Throws<IOException>(takeover.GiveBack);
+        Assert.Equal(FolderTakeover.Verb, keys.Default(@"Directory\shell"));
+        Assert.Equal(FolderTakeover.Verb, keys.Default(@"Drive\shell"));
+        Assert.Equal(2, keys.Commands.Count);
+        Assert.Equal(text, File.ReadAllText(JournalPath));
+    }
+
+    // ---- a take that fails halfway ----
+
+    /// <summary>Folder classes that refuse to write one shell key, as a locked or denied key does.</summary>
+    private sealed class RefusingKeys(MemoryFolderKeys inner, string refused) : IFolderKeys
+    {
+        public string? Default(string key) => inner.Default(key);
+
+        public void SetDefault(string key, string? value)
+        {
+            if (key.StartsWith(refused, StringComparison.OrdinalIgnoreCase) && value == FolderTakeover.Verb)
+                throw new UnauthorizedAccessException("refused");
+            inner.SetDefault(key, value);
+        }
+
+        public void SetVerb(string key, string name, string command) => inner.SetVerb(key, name, command);
+
+        public void DeleteTree(string key) => inner.DeleteTree(key);
+    }
+
+    [Fact]
+    public void A_take_that_fails_on_the_second_class_puts_the_first_back()
+    {
+        var memory = new MemoryFolderKeys();
+        memory.SetDefault(@"Directory\shell", "opus");
+        memory.SetDefault(@"Drive\shell", "find");
+        var takeover = new FolderTakeover(new RefusingKeys(memory, "Drive"), new FolderJournal(JournalPath), Exe);
+        Assert.False(takeover.TakeOver());
+        Assert.Equal("opus", memory.Default(@"Directory\shell"));
+        Assert.Equal("find", memory.Default(@"Drive\shell"));
+        Assert.Empty(memory.Commands);
+        Assert.False(File.Exists(JournalPath));
+    }
+
+    // ---- who may change the real classes ----
+
+    [Fact]
+    public void Only_the_real_profiles_Chippi_exe_may_restore_the_real_classes()
+    {
+        Assert.True(FolderTakeover.MayChangeReal(null, @"C:\Users\me\AppData\Local\ChippiApp\current\Chippi.exe"));
+        Assert.False(FolderTakeover.MayChangeReal("review", @"C:\Users\me\AppData\Local\ChippiApp\current\Chippi.exe"));
+        Assert.False(FolderTakeover.MayChangeReal(null, @"C:\Program Files\dotnet\dotnet.exe"));
+        Assert.False(FolderTakeover.MayChangeReal(null, @"C:\work\testhost.exe"));
+        Assert.False(FolderTakeover.MayChangeReal(null, null));
+        Assert.False(FolderTakeover.MayChangeReal(null, Environment.ProcessPath)); // this test host
+    }
+
+    [Fact]
+    public void A_dev_profile_given_only_on_the_command_line_counts()
+    {
+        // Chippi.exe --dev-profile review --restore, with no CHIPPI_DEV_PROFILE set: Program resolves the argument into the
+        // environment before any restore, and Restore reads it from there.
+        string? before = Environment.GetEnvironmentVariable("CHIPPI_DEV_PROFILE");
+        try
+        {
+            Environment.SetEnvironmentVariable("CHIPPI_DEV_PROFILE", null);
+            Assert.Equal("review", ExplorerRegistration.ResolveDevProfile(["--dev-profile", "review", "--restore"]));
+            Assert.False(FolderTakeover.MayChangeReal(ExplorerRegistration.EnvironmentProfile(), @"C:\ChippiApp\current\Chippi.exe"));
+        }
+        finally { Environment.SetEnvironmentVariable("CHIPPI_DEV_PROFILE", before); }
+    }
 
     // ---- the module ----
 
@@ -168,7 +279,7 @@ public sealed class FolderTests : IDisposable
     public void A_start_after_a_crash_with_the_switch_off_gives_the_folders_back()
     {
         var keys = new MemoryFolderKeys();
-        new FolderTakeover(keys, new FolderJournal(JournalPath), Command).TakeOver(); // the crashed run
+        new FolderTakeover(keys, new FolderJournal(JournalPath), Exe).TakeOver(); // the crashed run
         var module = new FinderModule(folderKeys: () => keys) { ShellOn = () => true };
         var context = new ModuleContext(FinderModule.Id, new Settings(), NullLogger.Instance, new Island(), new Ui()) { DataDirectory = _temp };
         Assert.True(module.StartAsync(context, default).IsCompletedSuccessfully);
@@ -176,6 +287,60 @@ public sealed class FolderTests : IDisposable
         Assert.Empty(keys.Commands);
         Assert.False(File.Exists(JournalPath));
         Assert.True(module.StopAsync(default).IsCompletedSuccessfully);
+    }
+
+    [Fact]
+    public void A_take_that_fails_reports_and_leaves_the_switch_off()
+    {
+        var memory = new MemoryFolderKeys();
+        memory.SetDefault(@"Drive\shell", "find");
+        var module = new FinderModule(folderKeys: () => new RefusingKeys(memory, "Drive")) { ShellOn = () => true };
+        var settings = new Settings();
+        var context = new ModuleContext(FinderModule.Id, settings, NullLogger.Instance, new Island(), new Ui()) { DataDirectory = _temp };
+        Assert.True(module.StartAsync(context, default).IsCompletedSuccessfully);
+        Assert.Equal("Change failed", module.SetOpensFolders(true));
+        Assert.False(module.OpensFolders);
+        Assert.False(module.HoldsFolders);
+        Assert.False(((FinderSettings)settings.Stored!).OpensFolders);
+        Assert.Null(memory.Default(@"Directory\shell"));
+        Assert.Equal("find", memory.Default(@"Drive\shell"));
+        Assert.Empty(memory.Commands);
+        Assert.True(module.StopAsync(default).IsCompletedSuccessfully);
+    }
+
+    [Fact]
+    public void A_journal_left_by_a_partial_run_is_given_back_when_the_switch_is_off()
+    {
+        // A take whose second write never happened (a killed process): only the journal says the folders are out.
+        var keys = new MemoryFolderKeys();
+        keys.SetDefault(@"Drive\shell", "find");
+        new FolderJournal(JournalPath).Write(new Dictionary<string, string?> { [@"Directory\shell"] = null, [@"Drive\shell"] = "find" });
+        keys.SetVerb(@"Directory\shell\ChippiFinder", "Open in Finder", Command);
+        keys.SetDefault(@"Directory\shell", FolderTakeover.Verb);
+        var module = new FinderModule(folderKeys: () => keys) { ShellOn = () => true };
+        var context = new ModuleContext(FinderModule.Id, new Settings(), NullLogger.Instance, new Island(), new Ui()) { DataDirectory = _temp };
+        Assert.True(module.StartAsync(context, default).IsCompletedSuccessfully);
+        Assert.Null(keys.Default(@"Directory\shell"));
+        Assert.Equal("find", keys.Default(@"Drive\shell"));
+        Assert.Empty(keys.Commands);
+        Assert.False(File.Exists(JournalPath));
+        Assert.True(module.StopAsync(default).IsCompletedSuccessfully);
+    }
+
+    [Fact]
+    public void An_unreadable_journal_at_start_is_kept_and_the_classes_untouched()
+    {
+        var keys = new MemoryFolderKeys();
+        keys.SetVerb(@"Directory\shell\ChippiFinder", "Open in Finder", Command);
+        keys.SetDefault(@"Directory\shell", FolderTakeover.Verb);
+        File.WriteAllText(JournalPath, "{not json");
+        var module = new FinderModule(folderKeys: () => keys) { ShellOn = () => true };
+        var context = new ModuleContext(FinderModule.Id, new Settings(), NullLogger.Instance, new Island(), new Ui()) { DataDirectory = _temp };
+        Assert.True(module.StartAsync(context, default).IsCompletedSuccessfully);
+        Assert.Equal(FolderTakeover.Verb, keys.Default(@"Directory\shell"));
+        Assert.True(File.Exists(JournalPath));
+        Assert.True(module.StopAsync(default).IsCompletedSuccessfully);
+        Assert.True(File.Exists(JournalPath));
     }
 
     [Fact]

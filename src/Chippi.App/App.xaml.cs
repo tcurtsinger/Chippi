@@ -179,7 +179,8 @@ public partial class App : Application
             && string.Equals(Shell.Services.DataRoot, Chippi.Core.Modules.ModuleServices.DefaultDataRoot, StringComparison.OrdinalIgnoreCase)
             && File.Exists(Chippi.Features.MacDesktop.Shell.TaskbarJournal.DefaultPath))
             Chippi.Features.MacDesktop.Shell.TaskbarTakeover.Restore();
-        // Folders a crash left opening in Finder open in Explorer again while Finder isn't running to hold them.
+        // Folders a crash left opening in Finder open in Explorer again while Finder isn't running to hold them. Restore itself
+        // refuses a dev profile and anything but Chippi.exe.
         if (_finder is not { IsRunning: true }
             && string.Equals(Shell.Services.DataRoot, Chippi.Core.Modules.ModuleServices.DefaultDataRoot, StringComparison.OrdinalIgnoreCase)
             && File.Exists(Chippi.Features.Finder.Shell.FolderJournal.DefaultPath))
@@ -291,7 +292,7 @@ public partial class App : Application
         // Open folders in Finder changes the user's folder classes only from the real profile's Chippi.exe.
         var finder = _finder = new Chippi.Features.Finder.FinderModule(() =>
             string.Equals(shell.Services.DataRoot, Chippi.Core.Modules.ModuleServices.DefaultDataRoot, StringComparison.OrdinalIgnoreCase)
-            && Chippi.Core.SystemIntegration.ExplorerRegistration.IsApp(Environment.ProcessPath));
+            && Chippi.Features.Finder.Shell.FolderTakeover.MayChangeReal(ExplorerRegistration.EnvironmentProfile(), Environment.ProcessPath));
         var macDesktop = shell.MacDesktop;
         finder.ShellOn = () => macDesktop is { IsRunning: true, Settings.IsMac: true };
         var folders = new Chippi.Features.MacDesktop.ShellSwitch("Open folders in Finder", () => finder.IsRunning, () => finder.OpensFolders, finder.SetOpensFolders);

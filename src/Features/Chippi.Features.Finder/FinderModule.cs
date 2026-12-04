@@ -84,8 +84,20 @@ public sealed class FinderModule : IFeatureModule
             Log.Warn("Finder: saving settings failed", ex);
             return "Save failed";
         }
+        var before = _settings;
         _settings = next;
-        ApplyFolders();
+        if (!ApplyFolders())
+        {
+            if (on)
+            {
+                // Couldn't take them (and what it changed is put back): the switch stays off.
+                _settings = before;
+                try { _context?.Settings.Save(before); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { Log.Warn("Finder: saving settings failed", ex); }
+            }
+            Changed?.Invoke();
+            return "Change failed";
+        }
         Changed?.Invoke();
         return null;
     }
@@ -99,25 +111,39 @@ public sealed class FinderModule : IFeatureModule
             Changed?.Invoke();
     }
 
-    /// <summary>Takes the folders while the switch and the shell are on, and puts them back otherwise.</summary>
-    private void ApplyFolders()
+    /// <summary>
+    /// Takes the folders while the switch and the shell are on, and puts them back otherwise, also when only a journal says
+    /// they're out (a partial take, a crash). False when that failed; an unreadable journal is kept for the next try.
+    /// </summary>
+    private bool ApplyFolders()
     {
-        if (_folders is null)
-            return;
+        if (_folders is not { } folders)
+            return true;
         bool want = _context is not null && _settings.OpensFolders && ShellOn();
+        if (want)
+        {
+            if (!_foldersTaken)
+                _foldersTaken = folders.TakeOver();
+            return _foldersTaken;
+        }
+        return GiveBackFolders();
+    }
+
+    private bool GiveBackFolders()
+    {
+        if (_folders is not { } folders || (!_foldersTaken && !folders.Pending))
+            return true;
         try
         {
-            if (want && !_foldersTaken)
-                _foldersTaken = _folders.TakeOver();
-            else if (!want && _foldersTaken)
-            {
-                _folders.GiveBack();
-                _foldersTaken = false;
-            }
+            folders.GiveBack();
+            _foldersTaken = false;
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            Log.Warn("Finder: changing the folders' verb failed", ex);
+            Log.Warn("Finder: putting the folders back failed", ex);
+            _foldersTaken = false; // the journal stays: the next give-back tries again
+            return false;
         }
     }
 
@@ -129,7 +155,10 @@ public sealed class FinderModule : IFeatureModule
     {
         if (arguments.Count == 0 || _context is not { } context)
             return;
-        string target = arguments[0];
+        // A drive root's quoted %1 ("C:\") reaches here as C:" by Windows' quoting rules: read it as the root.
+        string target = arguments[0].TrimEnd('"');
+        if (target.Length == 2 && target[1] == ':')
+            target += "\\";
         if (Directory.Exists(target))
         {
             Open(newWindow: true, target);
@@ -164,16 +193,10 @@ public sealed class FinderModule : IFeatureModule
         string journal = real ? FolderJournal.DefaultPath : Path.Combine(context.DataDirectory, "folder-verbs.json");
         string exe = Environment.ProcessPath is { } process && Path.IsPathFullyQualified(process) && !process.Contains('"')
             ? Chippi.Core.SystemIntegration.ExplorerRegistration.StableExecutable(process) : "Chippi.exe";
-        _folders = new FolderTakeover(FolderKeys, new FolderJournal(journal), FolderTakeover.CommandFor(exe));
+        _folders = new FolderTakeover(FolderKeys, new FolderJournal(journal), exe);
         context.Activation.Register(OpenVerb, OpenFolder);
         AddShortcut(context);
         ApplyFolders();
-        if (!_foldersTaken && new FolderJournal(journal).Exists)
-        {
-            // A crash left the folders taken: put them back.
-            try { _folders.GiveBack(); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { Log.Warn("Finder: putting the folders back failed", ex); }
-        }
         Changed?.Invoke();
         context.Ui.AddCommands(() =>
         [
@@ -191,11 +214,7 @@ public sealed class FinderModule : IFeatureModule
             window.Close();
         _windows.Clear();
         // Quitting puts the folders back; the next start takes them again.
-        if (_foldersTaken && _folders is { } folders)
-        {
-            try { folders.GiveBack(); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { Log.Warn("Finder: putting the folders back failed", ex); }
-        }
+        GiveBackFolders();
         _foldersTaken = false;
         _folders = null;
         _hotkey?.Dispose();

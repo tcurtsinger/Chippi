@@ -36,14 +36,20 @@ public sealed class FolderJournal(string path)
 
     public bool Exists => File.Exists(Path);
 
-    /// <summary>Each shell key's default verb (null for none), or null when nothing is saved or it can't be read.</summary>
+    /// <summary>
+    /// Each shell key's saved default verb (null for none); null when nothing is saved. Throws <see cref="IOException"/>
+    /// when a journal is there but can't be read, or lacks a shell key: then nothing may be changed, and it's kept.
+    /// </summary>
     public IReadOnlyDictionary<string, string?>? Read()
     {
-        try
-        {
-            return File.Exists(Path) ? JsonSerializer.Deserialize<Dictionary<string, string?>>(File.ReadAllText(Path)) : null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
+        if (!File.Exists(Path))
+            return null;
+        Dictionary<string, string?>? saved;
+        try { saved = JsonSerializer.Deserialize<Dictionary<string, string?>>(File.ReadAllText(Path)); }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or JsonException) { throw new IOException("The folder journal can't be read", ex); }
+        if (saved is null || FolderTakeover.ShellKeys.Any(k => !saved.ContainsKey(k)))
+            throw new IOException("The folder journal is incomplete");
+        return saved;
     }
 
     /// <summary>Saves the originals. Throws when it can't, and then nothing is changed.</summary>
@@ -70,17 +76,33 @@ public sealed class FolderJournal(string path)
 /// Adds Finder's verb to the user's Directory and Drive classes and makes it their default; special shell folders
 /// (Control Panel, Recycle Bin) aren't directories and keep opening in Explorer. Idempotent.
 /// </summary>
-public sealed class FolderTakeover(IFolderKeys keys, FolderJournal journal, string command)
+public sealed class FolderTakeover(IFolderKeys keys, FolderJournal journal, string executable)
 {
     public const string Verb = "ChippiFinder";
 
     /// <summary>The shell keys whose default verb Finder takes, under HKCU\Software\Classes.</summary>
     public static readonly IReadOnlyList<string> ShellKeys = [@"Directory\shell", @"Drive\shell"];
 
-    /// <summary>The verb's command line: <c>"Chippi.exe" --finder "%1"</c>.</summary>
-    public static string CommandFor(string executable) => $"\"{executable}\" --{FinderModule.OpenVerb} \"%1\"";
+    /// <summary>
+    /// The verb's command line for a shell key: <c>"Chippi.exe" --finder "%1"</c>. A drive's %1 is its root (<c>C:\</c>),
+    /// whose trailing backslash would escape a closing quote, so it goes unquoted: a root has no spaces.
+    /// </summary>
+    public static string CommandFor(string executable, string shell) =>
+        shell.StartsWith("Drive", StringComparison.OrdinalIgnoreCase)
+            ? $"\"{executable}\" --{FinderModule.OpenVerb} %1"
+            : $"\"{executable}\" --{FinderModule.OpenVerb} \"%1\"";
 
-    /// <summary>Makes Finder the folders' default. False when it couldn't save the originals, and then nothing changed.</summary>
+    /// <summary>Whether a restore may change the real classes: the real profile's Chippi.exe only, never a dev profile or a test host.</summary>
+    public static bool MayChangeReal(string? devProfile, string? processPath) =>
+        string.IsNullOrWhiteSpace(devProfile) && Chippi.Core.SystemIntegration.ExplorerRegistration.IsApp(processPath);
+
+    /// <summary>A journal is there: the folders are taken, or a take or give-back didn't finish.</summary>
+    public bool Pending => journal.Exists;
+
+    /// <summary>
+    /// Makes Finder the folders' default. False when it couldn't, and then everything it changed is put back (or, when even
+    /// that failed, the journal stays for the next give-back).
+    /// </summary>
     public bool TakeOver()
     {
         if (!journal.Exists)
@@ -94,21 +116,35 @@ public sealed class FolderTakeover(IFolderKeys keys, FolderJournal journal, stri
                 return false;
             }
         }
-        foreach (var shell in ShellKeys)
+        try
         {
-            keys.SetVerb(shell + "\\" + Verb, "Open in Finder", command);
-            keys.SetDefault(shell, Verb);
+            foreach (var shell in ShellKeys)
+            {
+                keys.SetVerb(shell + "\\" + Verb, "Open in Finder", CommandFor(executable, shell));
+                keys.SetDefault(shell, Verb);
+            }
+            return true;
         }
-        return true;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            Log.Warn("Finder: taking the folders failed; putting them back", ex);
+            try { GiveBack(); }
+            catch (Exception back) when (back is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                Log.Warn("Finder: putting the folders back failed; the journal stays", back);
+            }
+            return false;
+        }
     }
 
     /// <summary>
     /// Puts the folders' default verbs back as they were and removes Finder's verb, then deletes the journal. A default the
-    /// user changed since is kept. With no journal it still removes Finder's verb.
+    /// user changed since is kept. With no journal it still removes Finder's verb. Throws, changing nothing and keeping the
+    /// journal, when the journal is there but can't be read.
     /// </summary>
     public void GiveBack()
     {
-        var originals = journal.Read();
+        var originals = journal.Read(); // first: an unreadable journal stops everything
         foreach (var shell in ShellKeys)
         {
             if (keys.Default(shell) == Verb)
@@ -121,10 +157,15 @@ public sealed class FolderTakeover(IFolderKeys keys, FolderJournal journal, stri
 
     /// <summary>
     /// <c>Chippi.exe --restore</c>, uninstall and a start without the switch: the real profile's folders open in Explorer
-    /// again. Safe when nothing was taken.
+    /// again. Safe when nothing was taken; does nothing in a dev profile or outside Chippi.exe.
     /// </summary>
     public static void Restore()
     {
+        string? profile;
+        try { profile = Chippi.Core.SystemIntegration.ExplorerRegistration.EnvironmentProfile(); }
+        catch (ArgumentException) { return; } // a malformed profile is still a dev run
+        if (!MayChangeReal(profile, Environment.ProcessPath))
+            return;
         try { new FolderTakeover(new WindowsFolderKeys(), new FolderJournal(FolderJournal.DefaultPath), "").GiveBack(); }
         catch (Exception ex) { Log.Warn("Finder: putting the folders back failed", ex); }
     }
