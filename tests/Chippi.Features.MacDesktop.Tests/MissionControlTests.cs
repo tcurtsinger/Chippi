@@ -242,6 +242,46 @@ public sealed class MissionControlTests
     });
 
     [Fact]
+    public void A_corner_removed_mid_rest_never_fires_its_old_action() => IconStyleTests.OnSta(() =>
+    {
+        long now = 0;
+        var fired = new List<CornerAction>();
+        var host = new HotCornerHost(new FakeHub(), System.Windows.Threading.Dispatcher.CurrentDispatcher, spot => fired.Add(spot.Action),
+            displays: () => [Main], clock: () => now, ctrl: () => false, fullscreen: _ => false);
+        var both = new MacDesktopSettings
+        {
+            Style = DesktopStyle.MacStyle,
+            HotCorners = new Dictionary<string, CornerSet> { ["main"] = new(TopLeft: CornerAction.LockScreen, TopRight: CornerAction.Launchpad) },
+        };
+        host.Apply(both);
+        var lockCorner = CornerGeometry.Spots([Main], _ => both.HotCorners["main"])[0];
+        host.Changed(lockCorner);
+        now += TimeSpan.FromMilliseconds(100).Ticks;
+        // Top left is cleared while the pointer rests there; top right stays set.
+        host.Apply(both with { HotCorners = new Dictionary<string, CornerSet> { ["main"] = new(TopRight: CornerAction.Launchpad) } });
+        now += TimeSpan.FromMilliseconds(500).Ticks;
+        host.Tick();
+        host.Changed(lockCorner); // an entry the filter posted before the change
+        now += TimeSpan.FromMilliseconds(500).Ticks;
+        host.Tick();
+        Assert.Empty(fired);
+        // Another action on the same corner counts as a change too.
+        host.Apply(both);
+        host.Changed(lockCorner);
+        host.Apply(both with { HotCorners = new Dictionary<string, CornerSet> { ["main"] = new(TopLeft: CornerAction.ShowDesktop, TopRight: CornerAction.Launchpad) } });
+        now += TimeSpan.FromMilliseconds(500).Ticks;
+        host.Tick();
+        Assert.Empty(fired);
+        // Unchanged, the same rest fires.
+        host.Apply(both);
+        host.Changed(lockCorner);
+        now += TimeSpan.FromMilliseconds(300).Ticks;
+        host.Tick();
+        Assert.Equal([CornerAction.LockScreen], fired);
+        host.Dispose();
+    });
+
+    [Fact]
     public void Settings_check_the_delay_and_compare_the_corners()
     {
         Assert.Throws<ArgumentException>(() => new MacDesktopSettings { CornerDelay = 5000 }.Validate());

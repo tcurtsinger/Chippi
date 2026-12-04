@@ -29,14 +29,27 @@ internal sealed class HotCornerHost : IDisposable
     private readonly FullscreenHolds _holds = new();
     private readonly DispatcherTimer _timer;
     private IInputRegistration? _registration;
+    private readonly Func<IEnumerable<CornerDisplay>> _displays;
+    private readonly Func<long> _clock;
+    private readonly Func<bool> _ctrl;
+    private readonly Func<nint, bool> _fullscreen;
+    private readonly bool _glows;
+    private CornerSpot[] _spots = [];
     private CornerGlow? _glow;
     private bool _disposed;
 
-    public HotCornerHost(IInputHub hub, Dispatcher ui, Action<CornerSpot> fire)
+    /// <param name="displays">The displays' corners; tests pass their own, with a clock, Ctrl, a fullscreen rule and no glow.</param>
+    public HotCornerHost(IInputHub hub, Dispatcher ui, Action<CornerSpot> fire, Func<IEnumerable<CornerDisplay>>? displays = null,
+        Func<long>? clock = null, Func<bool>? ctrl = null, Func<nint, bool>? fullscreen = null)
     {
         _hub = hub;
         _ui = ui;
         _fire = fire;
+        _displays = displays ?? Displays;
+        _clock = clock ?? (() => Stopwatch.GetTimestamp() * TimeSpan.TicksPerSecond / Stopwatch.Frequency);
+        _ctrl = ctrl ?? (() => (Native.GetAsyncKeyState(0x11 /* VK_CONTROL */) & 0x8000) != 0);
+        _fullscreen = fullscreen ?? FullscreenOn;
+        _glows = displays is null;
         _filter = new HotCornerFilter(spot => _ui.BeginInvoke(DispatcherPriority.Input, () => Changed(spot)));
         _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Input, (_, _) => Tick(), ui) { IsEnabled = false };
     }
@@ -49,8 +62,12 @@ internal sealed class HotCornerHost : IDisposable
         _rest.Delay = TimeSpan.FromMilliseconds(settings.CornerDelay);
         _rest.CtrlOnly = settings.CornerCtrl;
         var spots = settings.IsMac && settings.HotCorners is { Count: > 0 } corners
-            ? CornerGeometry.Spots(Displays(), id => corners.TryGetValue(id, out var set) ? set : null) : [];
+            ? CornerGeometry.Spots(_displays(), id => corners.TryGetValue(id, out var set) ? set : null) : [];
+        _spots = spots;
         _filter.SetSpots(spots);
+        // A rest on a corner that changed (cleared, another action, its display gone) ends: it never fires the old action.
+        if (_rest.Resting is { } resting && !spots.Contains(resting))
+            Changed(null);
         if (spots.Length == 0)
         {
             _registration?.Dispose();
@@ -80,14 +97,17 @@ internal sealed class HotCornerHost : IDisposable
                     area.Scale, display.Handle, display.Id);
     }
 
-    private void Changed(CornerSpot? spot)
+    /// <summary>The pointer entered a corner (or left, null), as the filter posted it. An entry queued before the corners changed is dropped.</summary>
+    internal void Changed(CornerSpot? spot)
     {
         if (_disposed)
             return;
         if (spot is { } s)
         {
-            _rest.Entered(s, Stopwatch.GetTimestamp() * TimeSpan.TicksPerSecond / Stopwatch.Frequency);
-            FullscreenOn(s.Monitor); // a fullscreen app in front now holds its display while it covers it
+            if (!_spots.Contains(s))
+                return;
+            _rest.Entered(s, _clock());
+            _fullscreen(s.Monitor); // a fullscreen app in front now holds its display while it covers it
             _timer.Start();
             Tick();
         }
@@ -99,22 +119,21 @@ internal sealed class HotCornerHost : IDisposable
         }
     }
 
-    private void Tick()
+    internal void Tick()
     {
-        long now = Stopwatch.GetTimestamp() * TimeSpan.TicksPerSecond / Stopwatch.Frequency;
+        long now = _clock();
         if (_rest.Resting is not { } spot)
         {
             _timer.Stop();
             _glow?.Hide();
             return;
         }
-        if (_rest.Progress(now) is { } progress && !FullscreenOn(spot.Monitor))
+        if (_glows && _rest.Progress(now) is { } progress && !_fullscreen(spot.Monitor))
         {
             _glow ??= new CornerGlow();
             _glow.Show(spot, progress);
         }
-        bool ctrl = (Native.GetAsyncKeyState(0x11 /* VK_CONTROL */) & 0x8000) != 0;
-        if (_rest.Due(now, ctrl, FullscreenOn) is not { } due)
+        if (_rest.Due(now, _ctrl(), _fullscreen) is not { } due)
         {
             if (_rest.Resting is null)
             {

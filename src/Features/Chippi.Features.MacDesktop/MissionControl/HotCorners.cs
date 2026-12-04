@@ -50,7 +50,8 @@ internal static class CornerGeometry
 internal sealed class HotCornerFilter(Action<CornerSpot?> changed) : IInputFilter
 {
     private CornerSpot[] _spots = [];
-    private int _in = -1, _buttons;
+    private CornerSpot? _in;
+private int _buttons;
     private bool _used;
 
     public InputOrder Order => InputOrder.HotCorners;
@@ -70,7 +71,7 @@ internal sealed class HotCornerFilter(Action<CornerSpot?> changed) : IInputFilte
         {
             case MouseKind.Down:
                 _buttons++;
-                if (_in >= 0 && !_used)
+                if (_in is not null && !_used)
                 {
                     _used = true;
                     changed(null);
@@ -81,21 +82,22 @@ internal sealed class HotCornerFilter(Action<CornerSpot?> changed) : IInputFilte
                 break;
             case MouseKind.Move:
                 var spots = Volatile.Read(ref _spots);
-                int found = -1;
-                for (int i = 0; i < spots.Length; i++)
-                    if (spots[i].Contains(mouse.X, mouse.Y))
+                CornerSpot? found = null;
+                foreach (var spot in spots)
+                    if (spot.Contains(mouse.X, mouse.Y))
                     {
-                        found = i;
+                        found = spot;
                         break;
                     }
-                if (found == _in)
+                // By value: the squares can be replaced meanwhile, and a changed corner counts as a new one.
+                if (Equals(found, _in))
                     break;
-                bool was = _in >= 0 && !_used;
+                bool was = _in is not null && !_used;
                 _in = found;
                 // Reaching a corner with a button held is a drag: it stays used until the pointer leaves.
-                _used = found >= 0 && _buttons > 0;
-                if (found >= 0 && !_used)
-                    changed(spots[found]);
+                _used = found is not null && _buttons > 0;
+                if (found is { } entered && !_used)
+                    changed(entered);
                 else if (was)
                     changed(null);
                 break;
