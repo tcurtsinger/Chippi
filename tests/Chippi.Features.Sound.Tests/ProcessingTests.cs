@@ -442,10 +442,29 @@ public sealed class VbCableRequirementTests : IDisposable
     [Fact]
     public void A_marker_setup_is_still_writing_is_a_restart_pending()
     {
-        var marker = WriteMarker();
-        using var writing = new FileStream(marker, FileMode.Create, FileAccess.Write, FileShare.Read); // as File.WriteAllText holds it
-        using var requirement = Create();
+        // The read stands in for the marker held by setup's write (below), so no scan on another thread ever holds a real
+        // handle on it: a scan still reading when the test cleans up made the folder's delete fail ("access denied").
+        WriteMarker();
+        var reads = 0;
+        using var requirement = Create(_ =>
+        {
+            Interlocked.Increment(ref reads);
+            throw new IOException("The process cannot access the file because it is being used by another process.");
+        });
         Assert.Equal(RequirementState.RestartNeeded, requirement.State);
+        Assert.True(reads > 0);
+    }
+
+    [Fact]
+    public void A_marker_still_being_written_refuses_the_read()
+    {
+        // What the stand-in above throws: the real read against setup's write, on this thread alone.
+        var marker = WriteMarker();
+        using (new FileStream(marker, FileMode.Create, FileAccess.Write, FileShare.Read)) // as File.WriteAllText holds it
+        {
+            var refused = Assert.ThrowsAny<IOException>(() => VbCableRequirement.ReadMarker(marker));
+            Assert.IsNotType<FileNotFoundException>(refused);
+        }
     }
 
     [Fact]
