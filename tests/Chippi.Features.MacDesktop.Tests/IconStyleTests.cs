@@ -169,7 +169,7 @@ public sealed class IconStyleTests
         });
     }
 
-    private static void OnSta(Action body)
+    internal static void OnSta(Action body)
     {
         ExceptionDispatchInfo? failure = null;
         var thread = new Thread(() =>

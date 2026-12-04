@@ -66,7 +66,7 @@ internal sealed class DockTile : Grid
         AutomationProperties.SetName(this, name);
         if (dock is null)
             return;
-        MouseEnter += (_, _) => { if (!dock.HasPreview(this)) dock.ShowLabel(this, _name); dock.Hovered(this, true); };
+        MouseEnter += (_, _) => { if (!dock.HasPreview(this)) dock.HoverLabel(this, _name); dock.Hovered(this, true); };
         MouseLeave += (_, _) => { dock.HideLabel(); dock.Hovered(this, false); dock.PreviewLeft(); };
         MouseLeftButtonDown += (_, e) => { e.Handled = true; dock.Pressed(this, e); };
         MouseMove += (_, e) => dock.Moved(this, e);
@@ -122,7 +122,7 @@ internal sealed class DockTile : Grid
         tile.Drop += (_, e) => { dock.HideLabel(); if (DockWindow.Files(e) is { } files && tile.App is { } now) { e.Handled = true; dock.Controller.OpenWith(now, files); } };
         tile.DragEnter += (_, e) => { if (DockWindow.Files(e) is not null && app.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) dock.ShowLabel(tile, "Open with " + tile._name); };
         tile.DragLeave += (_, _) => dock.HideLabel();
-        tile.Load(app.Launch);
+        tile.Load(dock.Controller.IconOf(app));
         tile.Update(app);
         return tile;
     }
@@ -173,9 +173,9 @@ internal sealed class DockTile : Grid
             line.Background = brush;
     }
 
-    public static DockTile Divider()
+    public static DockTile Divider(string key = "|")
     {
-        var tile = new DockTile(null, "|", "", null, null) { IsDivider = true, IsHitTestVisible = false, _slot = new(DockLayout.Divider, 0, 1) };
+        var tile = new DockTile(null, key, "", null, null) { IsDivider = true, IsHitTestVisible = false, _slot = new(DockLayout.Divider, 0, 1) };
         tile.Children.Clear();
         tile.Children.Add(new Border { Width = 1, Margin = new Thickness(4, 0, 4, 0), RenderTransform = tile._glide });
         return tile;
@@ -204,6 +204,18 @@ internal sealed class DockTile : Grid
         Reload(changed: false);
     }
 
+    /// <summary>Shows the icon at <paramref name="path"/> (a picked one, or the app's own) when it isn't the one shown.</summary>
+    public void UseIcon(string path)
+    {
+        if (string.Equals(_icon, path, StringComparison.OrdinalIgnoreCase))
+            return;
+        _icon = path;
+        _restPixels = _largePixels = 0;
+        _rest = _large = null;
+        _styled.Clear();
+        Reload(changed: false);
+    }
+
     /// <summary>The frames read again where the display's scale or the magnified size has changed.</summary>
     public void Refresh() => Reload(changed: false);
 
@@ -224,8 +236,9 @@ internal sealed class DockTile : Grid
         (_restPixels, _largePixels) = (rest, large);
         if (changed)
             AppIcon.Forget(path);
-        var small = AppIcon.LoadFittedAsync(path, rest);
-        var big = large == rest ? small : AppIcon.LoadFittedAsync(path, large);
+        Func<string, int, Task<BitmapSource?>> read = DockIcons.IsPicture(path) ? DockIcons.LoadPictureAsync : AppIcon.LoadFittedAsync;
+        var small = read(path, rest);
+        var big = large == rest ? small : read(path, large);
         int load = ++_loads;
         _ = Paint();
 

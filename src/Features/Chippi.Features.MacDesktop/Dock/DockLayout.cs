@@ -9,6 +9,16 @@ namespace Chippi.Features.MacDesktop.Dock;
 /// <summary>The dock's geometry (docs/mac-style/brief.md, Dock), in DIPs. Pure, so it's tested without windows.</summary>
 public static class DockLayout
 {
+    /// <summary>How long the pointer rests on an icon before its name shows.</summary>
+    public static readonly TimeSpan LabelDelay = TimeSpan.FromMilliseconds(120);
+
+    /// <summary>A name hidden this recently means the pointer is moving along the dock: the next one shows at once.</summary>
+    public static readonly TimeSpan LabelCarry = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>The wait before a name shows, after the last name hid at <paramref name="hiddenAt"/>.</summary>
+    public static TimeSpan LabelWait(DateTime? hiddenAt, DateTime now) =>
+        hiddenAt is { } hid && now - hid <= LabelCarry ? TimeSpan.Zero : LabelDelay;
+
     public const double Icon = 48, Gap = 6, Shelf = 64, Padding = 8, Corner = 16, EdgeGap = 6;
 
     /// <summary>The divider's length along the shelf: its 1 line and 4 each side.</summary>
@@ -318,6 +328,30 @@ public static class DockApps
         || executable.Contains(@"\SystemApps\", StringComparison.OrdinalIgnoreCase);
 
     public static string Key(string path) => path.ToUpperInvariant();
+
+    /// <summary>What a recent app's key starts with, so it's never taken for the same app pinned or running.</summary>
+    public const string RecentKey = "RECENT:";
+
+    public static bool IsRecent(DockApp app) => app.Key.StartsWith(RecentKey, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The recent apps after a read: each app that wasn't pinned and was running before and isn't now goes first, then the
+    /// ones remembered before; any that is pinned or running now is left out, and at most <paramref name="most"/> are kept.
+    /// </summary>
+    public static IReadOnlyList<string> Remember(IReadOnlyList<string> recent, IReadOnlyList<DockApp> before, IReadOnlyList<DockApp> now, int most = MacDesktopSettings.MaxRecent)
+    {
+        var present = now.Where(a => a.Pinned || a.Running).Select(a => a.Launch).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var running = now.Where(a => a.Running).Select(a => a.Key).ToHashSet();
+        var closed = before.Where(a => !a.Pinned && a.Running && !running.Contains(a.Key)).Select(a => a.Launch);
+        return [.. closed.Concat(recent).Where(l => !present.Contains(l)).Distinct(StringComparer.OrdinalIgnoreCase).Take(most)];
+    }
+
+    /// <summary>The recent apps to show: <paramref name="recent"/> as apps that aren't running, named as a pin of each would be.</summary>
+    public static IReadOnlyList<DockApp> Recent(IReadOnlyList<string> recent, IReadOnlyList<DockApp> apps, Func<string, DockPin> read)
+    {
+        var present = apps.Select(a => a.Launch).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. recent.Where(l => !present.Contains(l)).Select(l => read(l)).Select(p => new DockApp(RecentKey + Key(p.Launch), p.Launch, p.Program ?? p.Launch, p.Name, false, []))];
+    }
 
     /// <summary>The pins with <paramref name="moved"/> placed at <paramref name="index"/> among them.</summary>
     public static IReadOnlyList<string> Move(IReadOnlyList<string> pins, string moved, int index)

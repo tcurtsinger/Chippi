@@ -28,6 +28,9 @@ public sealed class MacDesktopRows : UserControl
     private readonly ComboBox _position = SettingsLayout.Combo(["Bottom", "Left", "Right"]);
     private readonly ToggleButton _magnify = Switch("Magnification");
     private readonly Slider _size = new() { Minimum = MacDesktopSettings.MinMagnified, Maximum = MacDesktopSettings.MaxMagnified, Width = SettingsLayout.ComboWidth, IsSnapToTickEnabled = true, TickFrequency = 4, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Dock.StyleSwatches _iconStyle = new();
+    private readonly ComboBox _tint = SettingsLayout.Combo([.. Dock.IconStyles.Tints.Select(t => t.Name)]);
+    private readonly ToggleButton _labels = Switch("Labels"), _recent = Switch("Recent apps");
     private readonly TextBlock _error = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
     private readonly Card _items = new(), _tiles = new();
     private readonly Button _add = new() { VerticalAlignment = VerticalAlignment.Center }, _addTile = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -44,6 +47,7 @@ public sealed class MacDesktopRows : UserControl
         AutomationProperties.SetName(_hide, "Hide");
         AutomationProperties.SetName(_position, "Position");
         AutomationProperties.SetName(_size, "Magnified size");
+        AutomationProperties.SetName(_tint, "Tint");
         _error.SetResourceReference(StyleProperty, "CaptionTextStyle");
         _error.SetResourceReference(TextBlock.ForegroundProperty, "WarningTextBrush");
 
@@ -76,7 +80,11 @@ public sealed class MacDesktopRows : UserControl
                     SettingsLayout.Row("Hide", _hide),
                     SettingsLayout.Row("Position", _position),
                     SettingsLayout.Row("Magnification", _magnify),
-                    SettingsLayout.Row("Magnified size", _size)),
+                    SettingsLayout.Row("Magnified size", _size),
+                    SettingsLayout.Row("Icon style", _iconStyle),
+                    SettingsLayout.Row("Tint", _tint),
+                    SettingsLayout.Row("Labels", _labels),
+                    SettingsLayout.Row("Recent apps", _recent)),
             },
         };
         Content = new StackPanel
@@ -100,6 +108,10 @@ public sealed class MacDesktopRows : UserControl
         _hide.SelectionChanged += (_, _) => Save(s => s with { DockHide = (DockHiding)Math.Max(0, _hide.SelectedIndex) });
         _position.SelectionChanged += (_, _) => Save(s => s with { DockPosition = (DockEdge)Math.Max(0, _position.SelectedIndex) });
         _size.ValueChanged += (_, _) => Save(s => s with { MagnifiedSize = (int)Math.Round(_size.Value) });
+        _iconStyle.Chosen += style => Save(s => s with { IconStyle = style });
+        _tint.SelectionChanged += (_, _) => Save(s => s with { Tint = Dock.IconStyles.Tints[Math.Max(0, _tint.SelectedIndex)].Hex });
+        Hook(_labels, on => s => s with { Labels = on });
+        Hook(_recent, on => s => s with { RecentApps = on });
 
         Loaded += (_, _) =>
         {
@@ -186,6 +198,11 @@ public sealed class MacDesktopRows : UserControl
             _position.SelectedIndex = (int)s.DockPosition;
             _size.Value = s.MagnifiedSize;
             _size.IsEnabled = s.Magnify;
+            _iconStyle.Set(s.IconStyle);
+            _tint.SelectedIndex = Dock.IconStyles.TintIndex(s.Tint);
+            _tint.IsEnabled = s.IconStyle == DockIconStyle.Tinted;
+            Set(_labels, s.Labels);
+            Set(_recent, s.RecentApps);
             RefreshItems();
             RefreshTiles();
             Dim(_surfaces, s.IsMac);

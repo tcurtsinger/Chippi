@@ -22,6 +22,22 @@ public static class IconStyles
     public const double OnPlate = 0.74;
 
     /// <summary>A #RRGGBB tint, or null when it isn't one.</summary>
+    /// <summary>Settings › Dock › Tint's choices: the accent (null), then fixed colors.</summary>
+    public static readonly IReadOnlyList<(string Name, string? Hex)> Tints =
+    [
+        ("Accent", null), ("Blue", "#3B82F6"), ("Purple", "#A779FF"), ("Pink", "#F25C9A"), ("Red", "#F0524F"),
+        ("Orange", "#F7953B"), ("Yellow", "#F5C842"), ("Green", "#4CC36A"), ("Graphite", "#9AA0A6"),
+    ];
+
+    /// <summary>The choice that is <paramref name="tint"/>; the accent's for any other.</summary>
+    public static int TintIndex(string? tint)
+    {
+        for (int i = 1; i < Tints.Count; i++)
+            if (string.Equals(Tints[i].Hex, tint, StringComparison.OrdinalIgnoreCase))
+                return i;
+        return 0;
+    }
+
     public static Color? ParseTint(string? text)
     {
         if (text is not { Length: 7 } || text[0] != '#' || !uint.TryParse(text.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint rgb))

@@ -236,6 +236,8 @@ internal sealed class DockWindow : Window
         {
             tile.Dot.Fill = dot;
             tile.SetLine(_shelf.BorderBrush);
+            if (tile.App is { } app && tile.Key != DockFinder.Key)
+                tile.UseIcon(Controller.IconOf(app));
             tile.SetStyle(settings.IconStyle, tint, light);
         }
     }
@@ -374,6 +376,12 @@ internal sealed class DockWindow : Window
             wanted.Add((DockFinder.Key, () => DockTile.Finder(this, finder), tile => tile.Update(finder)));
         foreach (var app in apps)
             wanted.Add((app.Key, () => DockTile.ForApp(this, app), tile => tile.Update(app)));
+        if (Controller.Recent.Count > 0)
+        {
+            wanted.Add(("|recent", () => DockTile.Divider("|recent"), _ => { }));
+            foreach (var app in Controller.Recent)
+                wanted.Add((app.Key, () => DockTile.ForApp(this, app), tile => tile.Update(app)));
+        }
         wanted.Add(("|", () => DockTile.Divider(), _ => { }));
         wanted.Add(("downloads", () => DockTile.Folder(this, "downloads", "Downloads", DockController.Downloads), _ => { }));
         wanted.Add(("bin", () => DockTile.Folder(this, "bin", "Recycle Bin", DockController.RecycleBin), _ => { }));
@@ -589,6 +597,42 @@ internal sealed class DockWindow : Window
 
     // ----- The name above an icon -----
 
+    private DispatcherTimer? _labelDelay;
+    private DateTime? _labelHiddenAt;
+
+    /// <summary>
+    /// The pointer came onto an icon: its name shows after a short rest, or at once while the pointer moves along the dock;
+    /// never while Labels is off or an icon is being dragged.
+    /// </summary>
+    internal void HoverLabel(DockTile tile, string name)
+    {
+        _labelDelay?.Stop();
+        if (!_dock.Settings.Labels || _dragging)
+            return;
+        var wait = DockLayout.LabelWait(_labelHiddenAt, DateTime.UtcNow);
+        if (wait == TimeSpan.Zero)
+        {
+            ShowLabel(tile, name);
+            return;
+        }
+        _labelDelay ??= new DispatcherTimer(DispatcherPriority.Normal, Dispatcher);
+        _labelDelay.Interval = wait;
+        _labelDelay.Tick -= OnLabelDelay;
+        _labelDelay.Tick += OnLabelDelay;
+        _labelPending = (tile, name);
+        _labelDelay.Start();
+    }
+
+    private (DockTile Tile, string Name)? _labelPending;
+
+    private void OnLabelDelay(object? sender, EventArgs e)
+    {
+        _labelDelay?.Stop();
+        if (_labelPending is { } pending && pending.Tile.IsMouseOver && !_dragging && !HasPreview(pending.Tile))
+            ShowLabel(pending.Tile, pending.Name);
+        _labelPending = null;
+    }
+
     internal void ShowLabel(DockTile tile, string name)
     {
         _labelText.Text = name;
@@ -644,6 +688,10 @@ internal sealed class DockWindow : Window
 
     internal void HideLabel()
     {
+        _labelDelay?.Stop();
+        _labelPending = null;
+        if (_label.Visibility == Visibility.Visible)
+            _labelHiddenAt = DateTime.UtcNow;
         _label.Visibility = Visibility.Collapsed;
         _labelTile = null;
     }
@@ -737,8 +785,8 @@ internal sealed class DockWindow : Window
         var at = e.GetPosition(_root);
         if (!_dragging && (at - _pressAt).Length < 4)
             return;
-        if (tile.App is null || tile.Key == DockFinder.Key)
-            return; // Start, Finder, Downloads and the Recycle Bin stay put
+        if (tile.App is null || tile.Key == DockFinder.Key || DockApps.IsRecent(tile.App))
+            return; // Start, Finder, recent apps, Downloads and the Recycle Bin stay put
         if (!_dragging)
         {
             // The icons settle at rest for the drag, so the gaps it opens are one slot wide. The pressed icon has just
@@ -786,7 +834,7 @@ internal sealed class DockWindow : Window
     }
 
     /// <summary>The apps' tiles in the row's order: every tile between Start and the divider.</summary>
-    private List<DockTile> AppTiles() => _tiles.Where(t => t.App is not null && t.Key != DockFinder.Key).ToList();
+    private List<DockTile> AppTiles() => _tiles.Where(t => t.App is { } app && t.Key != DockFinder.Key && !DockApps.IsRecent(app)).ToList();
 
     /// <summary>The middle of the tile's own place in the row, along the shelf: where it rests, not where a drag has shifted it.</summary>
     private double RestCenter(DockTile tile)
@@ -945,7 +993,7 @@ internal sealed class DockWindow : Window
         var anchor = tile.PointToScreen(new Point(tile.ActualWidth / 2, -grown));
         if (Edge != DockEdge.Bottom)
             anchor = tile.PointToScreen(new Point(Edge == DockEdge.Left ? tile.ActualWidth + grown : -grown, tile.ActualHeight / 2));
-        var preview = new DockPreview(app, anchor, Edge, _scale, window => { ClosePreview(); _dock.Activate(window); });
+        var preview = new DockPreview(app, anchor, Edge, _scale, ThemeManager.IsLight, window => { ClosePreview(); _dock.Activate(window); });
         // It closes itself when the pointer leaves it: forgotten here too, or the icon keeps its name hidden and an
         // auto-hiding dock stays up.
         preview.Closed += (_, _) =>
