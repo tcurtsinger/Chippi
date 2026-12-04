@@ -1142,7 +1142,6 @@ internal sealed class DockWindow : Window
     private DateTime _stackClosedAt;
 
     private readonly StackRequest _request = new();
-    private DispatcherTimer? _pendingWatch;
 
     /// <summary>Opens the tile's stack over it, or closes it when it's the one open (a press on its tile closes it first).</summary>
     internal async void OpenStack(DockTile tile)
@@ -1163,15 +1162,17 @@ internal sealed class DockWindow : Window
         // menu, so Esc or another app coming forward drops the read, and so does a press anywhere off the dock.
         var holder = new object();
         MenuFocus.Shared.Hold(holder, Native.Cursor(), () => Dispatcher.BeginInvoke(DismissPending));
-        WatchPending();
+        var watch = WatchPending();
+        string key = tile.Key;
         await _request.RunAsync(
             () => Task.Run(() => DockStacks.Read(stack.Folder, stack.Sort)),
             entries => IsVisible && PresentationSource.FromVisual(tile) is not null && ShowStack(tile, stack, entries),
-            ended: () =>
+            cleanup: () =>
             {
-                StopPendingWatch();
-                MenuFocus.Shared.Release(holder); // nothing once the open stack holds the keyboard itself
-                if (_stack is null && _stackKey == tile.Key)
+                // Its own watch and hold, at once on a dismissal; the open stack then holds the keyboard itself.
+                watch.Stop();
+                MenuFocus.Shared.Release(holder);
+                if (_stack is null && _stackKey == key)
                     _stackKey = null;
             });
     }
@@ -1214,24 +1215,18 @@ internal sealed class DockWindow : Window
     }
 
     /// <summary>While a stack's folder is read, a press off the dock dismisses it, as a press off the open stack would.</summary>
-    private void WatchPending()
+    private DispatcherTimer WatchPending()
     {
         bool before = Pressing();
-        _pendingWatch?.Stop();
-        _pendingWatch = new DispatcherTimer(TimeSpan.FromMilliseconds(40), DispatcherPriority.Input, (_, _) =>
+        var watch = new DispatcherTimer(TimeSpan.FromMilliseconds(40), DispatcherPriority.Input, (_, _) =>
         {
             bool now = Pressing();
             if (now && !before && !_root.IsMouseOver)
                 DismissPending();
             before = now;
         }, Dispatcher);
-        _pendingWatch.Start();
-    }
-
-    private void StopPendingWatch()
-    {
-        _pendingWatch?.Stop();
-        _pendingWatch = null;
+        watch.Start();
+        return watch;
     }
 
     private static bool Pressing() => (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0;
