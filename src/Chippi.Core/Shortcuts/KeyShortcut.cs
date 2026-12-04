@@ -18,13 +18,18 @@ public sealed record KeyShortcut(ShortcutModifiers Modifiers = ShortcutModifiers
     /// <summary>Print Screen's virtual key: the one key that's bindable alone (docs/phase-7/capture-layer.md, Print Screen).</summary>
     public const uint PrintScreen = 0x2C;
 
+    /// <summary>Esc's virtual key: bindable only with Ctrl and Alt both.</summary>
+    public const uint Escape = 0x1B;
+
     /// <summary>
     /// Valid as a Shortcuts binding (docs/phase-6/shortcuts.md): the Windows key may be held, and the keys include the
     /// navigation and punctuation keys. Still needs Ctrl, Alt or Windows so a bare Shift never eats typing; Print Screen
-    /// alone or with any modifiers is the one exception, since it types nothing.
+    /// alone or with any modifiers is the one exception, since it types nothing. Esc takes Ctrl and Alt both (Force Quit's
+    /// Ctrl+Alt+Esc), since Windows holds Ctrl+Esc, Alt+Esc and Ctrl+Shift+Esc.
     /// </summary>
     public bool IsBindable => ((uint)Modifiers & ~15u) == 0
         && (Key == PrintScreen
+            || (Key == Escape && Modifiers.HasFlag(ShortcutModifiers.Control | ShortcutModifiers.Alt))
             || ((Modifiers & (ShortcutModifiers.Control | ShortcutModifiers.Alt | ShortcutModifiers.Windows)) != 0
                 && (Key is 0x08 or 0x09 or 0x0D or 0x20 or (>= 0x21 and <= 0x28) or 0x2D or 0x2E or (>= 0x30 and <= 0x39) or (>= 0x41 and <= 0x5A)
                     or (>= 0x70 and <= 0x87) or (>= 0xBA and <= 0xC0) or (>= 0xDB and <= 0xDE))));
@@ -46,6 +51,7 @@ public sealed record KeyShortcut(ShortcutModifiers Modifiers = ShortcutModifiers
         0x08 => "Backspace",
         0x09 => "Tab",
         0x0D => "Enter",
+        Escape => "Esc",
         0x21 => "Page up",
         0x22 => "Page down",
         0x23 => "End",

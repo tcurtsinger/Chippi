@@ -30,6 +30,19 @@ public sealed class PrintScreenShortcutTests
     }
 
     [Fact]
+    public void Esc_is_bindable_only_with_ctrl_and_alt_both()
+    {
+        var ctrlAlt = ShortcutModifiers.Control | ShortcutModifiers.Alt;
+        Assert.True(new KeyShortcut(ctrlAlt, KeyShortcut.Escape).IsBindable);
+        Assert.Equal("Ctrl+Alt+Esc", new KeyShortcut(ctrlAlt, KeyShortcut.Escape).ToString());
+        Assert.True(new KeyShortcut(ctrlAlt | ShortcutModifiers.Shift, KeyShortcut.Escape).IsBindable);
+        foreach (var held in new[] { (ShortcutModifiers)0, ShortcutModifiers.Control, ShortcutModifiers.Alt, ShortcutModifiers.Windows,
+            ShortcutModifiers.Control | ShortcutModifiers.Shift, ShortcutModifiers.Shift })
+            Assert.False(new KeyShortcut(held, KeyShortcut.Escape).IsBindable);
+        Assert.False(new KeyShortcut(ctrlAlt, KeyShortcut.Escape).IsValid); // the older features' rule is unchanged
+    }
+
+    [Fact]
     public void Win_Print_Screen_stays_Windows_and_Print_Screen_is_checked_like_any_shortcut()
     {
         var windows = new ShortcutServiceTests.FakeRegistrar();
