@@ -55,6 +55,12 @@ internal sealed class DockController : IDisposable
 
     public MacDesktopSettings Settings => _module.Settings;
 
+    /// <summary>The Launchpad tile's click.</summary>
+    public void ToggleLaunchpad() => _module.ToggleLaunchpad();
+
+    /// <summary>The pointer reached the Launchpad tile.</summary>
+    public void WarmLaunchpad() => _module.WarmLaunchpad();
+
     public MacShell Shell => _shell;
 
     public static string Downloads => KnownFolder(new Guid("374DE290-123F-4565-9164-39C4925E467B"))

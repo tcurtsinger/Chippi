@@ -30,7 +30,8 @@ public sealed class AppCatalog
     public AppCatalog(IEnumerable<CatalogApp> apps, IEnumerable<string>? sharedFolders = null)
     {
         _shared = new HashSet<string>((sharedFolders ?? []).Select(Trim), StringComparer.OrdinalIgnoreCase);
-        foreach (var app in apps)
+        Apps = [.. apps];
+        foreach (var app in Apps)
         {
             if (app.Name.Length == 0)
                 continue;
@@ -46,6 +47,9 @@ public sealed class AppCatalog
     }
 
     public static AppCatalog Empty { get; } = new([]);
+
+    /// <summary>Every app as the Start menu listed it, in its order (Launchpad).</summary>
+    public IReadOnlyList<CatalogApp> Apps { get; }
 
     public int Count => _byId.Count + _byTarget.Count;
 

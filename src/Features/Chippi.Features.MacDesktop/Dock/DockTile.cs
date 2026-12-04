@@ -114,6 +114,37 @@ internal sealed class DockTile : Grid
         return tile;
     }
 
+    /// <summary>The tile's key; it isn't a pin, so it can't be dragged, kept or removed (Settings › Dock tile hides it).</summary>
+    public const string LaunchpadKey = "launchpad";
+
+    /// <summary>
+    /// Launchpad: nine coloured squares on a grey tile, Chippi's own drawing (Start already has the grid glyph). A click
+    /// opens it or closes it; the pointer arriving reads its first page ahead.
+    /// </summary>
+    public static DockTile Launchpad(DockWindow dock)
+    {
+        var tile = new DockTile(dock, LaunchpadKey, "Launchpad", dock.Controller.ToggleLaunchpad, null);
+        var grid = new System.Windows.Controls.Primitives.UniformGrid { Rows = 3, Columns = 3, Margin = new Thickness(DockLayout.Icon * 0.19) };
+        uint[] colors = [0xFF5F57, 0xFFBD2E, 0x28C840, 0x3AA0FF, 0xB78FFF, 0xFF7AB6, 0x4CE0D2, 0xFFD84D, 0x82AEFF];
+        foreach (uint c in colors)
+            grid.Children.Add(new Border
+            {
+                Margin = new Thickness(DockLayout.Icon * 0.03), CornerRadius = new CornerRadius(DockLayout.Icon * 0.05),
+                Background = new SolidColorBrush(Color.FromRgb((byte)(c >> 16), (byte)(c >> 8), (byte)c)),
+            });
+        var face = new Border
+        {
+            Width = DockLayout.Icon, Height = DockLayout.Icon,
+            CornerRadius = new CornerRadius(DockLayout.Icon * 0.225),
+            Background = new LinearGradientBrush(Color.FromRgb(0x5D, 0x5D, 0x66), Color.FromRgb(0x2B, 0x2B, 0x33), new Point(0, 0), new Point(0, 1)),
+            Child = grid,
+        };
+        tile._art.Children.Insert(0, Scaled(face));
+        tile.MouseEnter += (_, _) => dock.Controller.WarmLaunchpad();
+        AutomationProperties.SetName(tile, "Launchpad");
+        return tile;
+    }
+
     public static DockTile ForApp(DockWindow dock, DockApp app)
     {
         var tile = new DockTile(dock, app.Key, app.Name, null, () => dock.Controller.Menu(Current(dock, app.Key) ?? app));

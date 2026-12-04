@@ -42,6 +42,10 @@ public sealed class MacDesktopRows : UserControl
     private readonly FrameworkElement _surfaces, _barRows, _tileRows, _dockRows;
     private readonly ToggleButton _folders = Switch("Open folders in Finder");
     private readonly FrameworkElement? _foldersRow;
+    private readonly ShortcutSetting _launchpadKeys;
+    private readonly ToggleButton _launchpadTile = Switch("Dock tile");
+    private readonly Button _resetLayout = new() { Content = "Reset", VerticalAlignment = VerticalAlignment.Center };
+    private readonly FrameworkElement _launchpadRows;
     private string _itemsKey = "", _tilesKey = "";
     private bool _updating, _shownAsOn;
 
@@ -100,6 +104,23 @@ public sealed class MacDesktopRows : UserControl
                 SettingsLayout.Card(SettingsLayout.Row("Add folder", _addFolder)),
             },
         };
+        _launchpadKeys = new ShortcutSetting("Launchpad", module.EditLaunchpadShortcut);
+        _resetLayout.SetResourceReference(StyleProperty, "SecondaryButtonStyle");
+        AutomationProperties.SetName(_resetLayout, "Reset layout");
+        _resetLayout.Click += (_, _) => ShowFailure(module.ResetLaunchpad());
+        _launchpadTile.Checked += (_, _) => { if (!_updating) ShowFailure(module.SetLaunchpadTile(true)); };
+        _launchpadTile.Unchecked += (_, _) => { if (!_updating) ShowFailure(module.SetLaunchpadTile(false)); };
+        _launchpadRows = new StackPanel
+        {
+            Children =
+            {
+                SettingsLayout.Section("Launchpad"),
+                SettingsLayout.Card(
+                    SettingsLayout.Row("Shortcut", _launchpadKeys),
+                    SettingsLayout.Row("Dock tile", _launchpadTile),
+                    SettingsLayout.Row("Layout", _resetLayout)),
+            },
+        };
         Content = new StackPanel
         {
             Children =
@@ -110,6 +131,7 @@ public sealed class MacDesktopRows : UserControl
                 _barRows,
                 _tileRows,
                 _dockRows,
+                _launchpadRows,
             },
         };
 
@@ -194,6 +216,16 @@ public sealed class MacDesktopRows : UserControl
         Refresh();
     }
 
+    private void ShowFailure(string? failed)
+    {
+        if (failed is not null)
+        {
+            _error.Text = failed;
+            _error.Visibility = Visibility.Visible;
+        }
+        Refresh();
+    }
+
     private void Refresh()
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(Refresh); return; }
@@ -230,6 +262,10 @@ public sealed class MacDesktopRows : UserControl
             Dim(_barRows, s.IsMac && s.MenuBar);
             Dim(_tileRows, s.IsMac && s.MenuBar);
             Dim(_dockRows, s.IsMac && s.Dock);
+            _launchpadKeys.Show(s.LaunchpadShortcut, _module.LaunchpadShortcutError);
+            Set(_launchpadTile, s.LaunchpadTile);
+            _resetLayout.IsEnabled = s.LaunchpadOrder is not null;
+            Dim(_launchpadRows, s.IsMac);
             if (_module.Error is { } error)
             {
                 _error.Text = error;

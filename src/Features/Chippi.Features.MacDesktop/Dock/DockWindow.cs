@@ -428,6 +428,8 @@ internal sealed class DockWindow : Window
         };
         if (Controller.Finder is { } finder)
             wanted.Add((DockFinder.Key, () => DockTile.Finder(this, finder), tile => tile.Update(finder)));
+        if (Controller.Settings.LaunchpadTile)
+            wanted.Add((DockTile.LaunchpadKey, () => DockTile.Launchpad(this), _ => { }));
         foreach (var app in apps)
             wanted.Add((app.Key, () => DockTile.ForApp(this, app), tile => tile.Update(app)));
         if (Controller.Recent.Count > 0)
