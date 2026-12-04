@@ -24,6 +24,12 @@ public sealed class WifiJoinTests
             new("", "Neighbor-2G"u8.ToArray(), 46, true, Profiles.RsnaPsk, Profiles.Ccmp, 0),
         ];
 
+        public FakeWlan With(string name)
+        {
+            Networks.Add(new("", System.Text.Encoding.UTF8.GetBytes(name), 30, true, Profiles.RsnaPsk, Profiles.Ccmp, 0));
+            return this;
+        }
+
         public Guid? Interface => Iface;
         public void Scan(Guid iface) => Calls.Add("scan");
         public (List<WlanNetwork> Networks, bool Denied) Available(Guid iface) => (Networks, false);
@@ -51,7 +57,7 @@ public sealed class WifiJoinTests
     {
         var wifi = new WindowsWifi(() => wlan, _ => Task.CompletedTask);
         var list = await wifi.ListAsync(scan: false);
-        var network = Assert.Single(list.Networks);
+        var network = list.Networks.First(n => n.Name == "Neighbor-2G");
         Assert.False(network.Saved);
         return (wifi, network);
     }
@@ -98,6 +104,20 @@ public sealed class WifiJoinTests
         wlan.Write = WlanProfileWrite.Exists;
         Assert.True(await wifi.ConnectAsync(network, "correct horse"));
         Assert.Equal(2, wlan.Calls.Count(c => c == "add"));
+    }
+    [Fact]
+    public async Task Another_networks_join_is_declined_while_one_runs_and_never_takes_its_result()
+    {
+        var wlan = new FakeWlan { HoldConnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), ConnectsTo = "Neighbor-2G" }.With("Coffee guest");
+        var (wifi, a) = await Listed(wlan);
+        var b = (await wifi.ListAsync(scan: false)).Networks.Single(n => n.Name == "Coffee guest");
+        var first = wifi.ConnectAsync(a, "correct horse");
+        var other = wifi.ConnectAsync(b, "another pass");
+        Assert.NotSame(first, other);
+        Assert.False(await other); // declined at once, before A finishes
+        wlan.HoldConnect!.SetResult();
+        Assert.True(await first);
+        Assert.DoesNotContain(wlan.Calls, c => c.Contains("Coffee guest"));
     }
 }
 

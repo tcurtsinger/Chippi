@@ -96,10 +96,18 @@ public sealed class ControlCenterView : UserControl
         edit.BorderThickness = new Thickness(1.5);
     }
 
-    /// <summary>Reads Windows and Chippi again and shows the tiles as they are now.</summary>
+    private int _reads;
+
+    /// <summary>
+    /// Reads Windows and Chippi again and shows the tiles as they are now. Only the newest read shows: a slow older one
+    /// (an earlier open's) that comes in after it is dropped.
+    /// </summary>
     public async Task RefreshAsync()
     {
+        int read = ++_reads;
         var tiles = await _model.ReadAsync();
+        if (read != _reads)
+            return;
         _tiles = tiles;
         Show();
     }

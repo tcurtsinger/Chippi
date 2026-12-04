@@ -118,7 +118,7 @@ public sealed class CcListView : UserControl
 
     private async Task PickAsync(CcNetwork network)
     {
-        if (network.Connected)
+        if (network.Connected || _connecting is not null)
             return;
         if (network.Secured && !network.Saved)
         {
@@ -130,10 +130,17 @@ public sealed class CcListView : UserControl
         await ConnectAsync(network, null);
     }
 
+    private string? _connecting;
+
     private async Task ConnectAsync(CcNetwork network, string? password)
     {
+        if (_connecting is not null)
+            return; // one join at a time; the row that's connecting says so
+        _connecting = network.Name;
         Mark(network.Name, "Connecting");
-        bool done = await _model.ConnectAsync(network, password);
+        bool done;
+        try { done = await _model.ConnectAsync(network, password); }
+        finally { _connecting = null; }
         if (done)
             _asking = null;
         Changed?.Invoke();

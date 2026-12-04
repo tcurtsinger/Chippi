@@ -80,30 +80,40 @@ public sealed class CcModel(CcSystem system, CcSources sources, Func<string, boo
         _ => true,
     };
 
-    /// <summary>The tiles in the panel now, in order. Reads the radios, the network and the devices first.</summary>
+    private int _reads;
+
+    /// <summary>
+    /// The tiles in the panel now, in order. Reads the radios, the network and the devices first. Only the newest read
+    /// sets the radios' state: an older one that comes in after it leaves it as the newer one read it.
+    /// </summary>
     public async Task<IReadOnlyList<CcTile>> ReadAsync()
     {
+        int read = ++_reads;
+        var radios = new Dictionary<CcRadio, CcRadioState>();
         foreach (var radio in new[] { CcRadio.WiFi, CcRadio.Bluetooth })
         {
-            try { _radios[radio] = await system.Radios.ReadAsync(radio); }
+            try { radios[radio] = await system.Radios.ReadAsync(radio); }
             catch (Exception ex)
             {
                 Log.Warn($"Control Center: reading {radio} failed", ex);
-                _radios[radio] = CcRadioState.Missing;
+                radios[radio] = CcRadioState.Missing;
             }
         }
         string? network = null;
         int devices = 0;
-        if (_radios[CcRadio.WiFi] == CcRadioState.On)
+        if (radios[CcRadio.WiFi] == CcRadioState.On)
         {
             try { network = await system.Wifi.ConnectedAsync(); }
             catch (Exception ex) { Log.Warn("Control Center: reading Wi-Fi failed", ex); }
         }
-        if (_radios[CcRadio.Bluetooth] == CcRadioState.On)
+        if (radios[CcRadio.Bluetooth] == CcRadioState.On)
         {
             try { devices = (await system.Bluetooth.PairedAsync()).Count(d => d.Connected); }
             catch (Exception ex) { Log.Warn("Control Center: reading Bluetooth failed", ex); }
         }
+        if (read == _reads)
+            foreach (var (radio, state) in radios)
+                _radios[radio] = state;
         var tiles = new List<CcTile>();
         foreach (string id in CcTiles.Shown(saved(), Available))
         {

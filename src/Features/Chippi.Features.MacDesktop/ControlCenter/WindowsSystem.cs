@@ -146,8 +146,8 @@ internal interface IWlanClient : IDisposable
 /// The native Wi-Fi API on the first wireless interface. Windows hides network names from apps without location access:
 /// the list call answers access denied then, and the list asks for it. A new network's profile is made from its
 /// security and the password, never over a saved one (Windows or another join may have saved it since the scan), and
-/// only a profile this join made is removed when the connection doesn't take. One join runs at a time: a second press
-/// while one is pending waits for that one.
+/// only a profile this join made is removed when the connection doesn't take. One join runs at a time: a second press on
+/// the same network waits for it, and another network's join is declined until it's done.
 /// </summary>
 internal sealed class WindowsWifi(Func<IWlanClient?>? open = null, Func<TimeSpan, Task>? delay = null) : IWifi
 {
@@ -159,6 +159,7 @@ internal sealed class WindowsWifi(Func<IWlanClient?>? open = null, Func<TimeSpan
     private readonly Dictionary<string, Seen> _seen = new(StringComparer.Ordinal);
     private readonly Lock _joining = new();
     private Task<bool>? _join;
+    private string? _joiningName;
 
     private sealed record Seen(byte[] Ssid, uint Auth, uint Cipher, string? Profile);
 
@@ -221,7 +222,12 @@ internal sealed class WindowsWifi(Func<IWlanClient?>? open = null, Func<TimeSpan
         lock (_joining)
         {
             if (_join is { IsCompleted: false } pending)
-                return pending; // one join per interface: a second press waits for the first
+            {
+                // One join per interface: a second press on the same network waits for the first; another network's is
+                // declined until it's done, so it never reports the first one's result as its own.
+                return _joiningName == network.Name ? pending : Task.FromResult(false);
+            }
+            _joiningName = network.Name;
             return _join = Task.Run(() => JoinAsync(network, password));
         }
     }

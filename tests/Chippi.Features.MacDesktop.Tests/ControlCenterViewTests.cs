@@ -331,6 +331,46 @@ public sealed class ControlCenterViewTests
         Assert.Equal(["Speakers", "INZONE Buds (In use)", "LG UltraGear", "Sound settings"], list.Rows);
     });
 
+    /// <summary>Radios whose Wi-Fi reads wait until the test answers each, in any order.</summary>
+    private sealed class GatedRadios : IRadios
+    {
+        public readonly List<TaskCompletionSource<CcRadioState>> WiFi = [];
+
+        public Task<CcRadioState> ReadAsync(CcRadio radio)
+        {
+            if (radio != CcRadio.WiFi)
+                return Task.FromResult(CcRadioState.On);
+            var read = new TaskCompletionSource<CcRadioState>();
+            WiFi.Add(read);
+            return read.Task;
+        }
+
+        public Task<bool> SetAsync(CcRadio radio, bool on) => Task.FromResult(true);
+    }
+
+    [Fact]
+    public void An_older_read_that_comes_in_last_never_overwrites_a_newer_one() => OnUi(async () =>
+    {
+        var radios = new GatedRadios();
+        var model = new CcModel(new CcSystem(radios, new FakeWifi(), new FakeBluetooth(), new MemoryTheme()), new CcSources(), _ => true, () => null);
+        var view = new ControlCenterView(model, new CcPalette(false, true));
+        var older = view.RefreshAsync(); // the first open's read, slow
+        var newer = view.RefreshAsync(); // the reopen's
+        radios.WiFi[1].SetResult(CcRadioState.Off);
+        await newer;
+        Assert.Equal("Off", Caption(view, "wifi"));
+        radios.WiFi[0].SetResult(CcRadioState.On); // the old read comes in last
+        await older;
+        Assert.Equal("Off", Caption(view, "wifi"));
+        Assert.False(view.Tiles.Single(t => t.Id == "wifi").On);
+        // The model kept the newer state too: a press switches Wi-Fi on from Off.
+        Assert.True(await model.PressAsync("wifi"));
+        var again = view.RefreshAsync();
+        radios.WiFi[2].SetResult(CcRadioState.On);
+        await again;
+        Assert.Equal("Home 5G", Caption(view, "wifi"));
+    });
+
     [Fact]
     public void Panel_placement_hangs_under_the_bars_right_end()
     {
