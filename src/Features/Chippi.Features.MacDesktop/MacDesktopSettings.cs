@@ -38,6 +38,12 @@ public sealed record MacDesktopSettings
     public IReadOnlyList<string>? BarItems { get; init; }
 
     /// <summary>
+    /// Control Center's tiles, in order (<see cref="Chippi.Features.MacDesktop.ControlCenter.CcTiles"/> ids). Null until the
+    /// user changes them: the start set then.
+    /// </summary>
+    public IReadOnlyList<string>? ControlTiles { get; init; }
+
+    /// <summary>
     /// The dock's pinned apps, in order (a program's path or a Start menu parsing name). Null until the first start, which
     /// brings the taskbar's pins over.
     /// </summary>
@@ -65,7 +71,8 @@ public sealed record MacDesktopSettings
         && DockHide == other.DockHide && DockPosition == other.DockPosition && Magnify == other.Magnify
         && MagnifiedSize == other.MagnifiedSize
         && (BarItems ?? []).SequenceEqual(other.BarItems ?? []) && (BarItems is null) == (other.BarItems is null)
-        && (Pins ?? []).SequenceEqual(other.Pins ?? []) && (Pins is null) == (other.Pins is null);
+        && (Pins ?? []).SequenceEqual(other.Pins ?? []) && (Pins is null) == (other.Pins is null)
+        && (ControlTiles ?? []).SequenceEqual(other.ControlTiles ?? []) && (ControlTiles is null) == (other.ControlTiles is null);
 
     public override int GetHashCode() => HashCode.Combine(Style, MenuBar, Dock, Island, DockHide, DockPosition, MagnifiedSize, Pins?.Count);
 }

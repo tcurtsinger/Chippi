@@ -48,6 +48,18 @@ internal sealed class MacShell(ModuleContext context, IslandActivityHub? activit
     /// </summary>
     public Func<string?, bool> ClosePage { get; set; } = _ => false;
 
+    /// <summary>What Chippi.App gives Control Center: its switches, levels, media row and outputs.</summary>
+    public global::Chippi.Features.MacDesktop.ControlCenter.CcSources ControlCenter { get; set; } = new();
+
+    /// <summary>Windows' radios, Wi-Fi, Bluetooth and theme for Control Center: fakes in dev profiles and tests.</summary>
+    public global::Chippi.Features.MacDesktop.ControlCenter.CcSystem System { get; set; } = global::Chippi.Features.MacDesktop.ControlCenter.CcSystem.For(devProfile: true);
+
+    /// <summary>Control Center's saved tiles; null for the start set.</summary>
+    public Func<IReadOnlyList<string>?> ControlTiles { get; set; } = () => null;
+
+    /// <summary>Opens Settings on Control Center's tiles. Set by the module.</summary>
+    public Action EditControlCenter { get; set; } = () => { };
+
     /// <summary>The saved menu bar items; null for the start set.</summary>
     public Func<IReadOnlyList<string>?> BarItems { get; set; } = () => null;
 

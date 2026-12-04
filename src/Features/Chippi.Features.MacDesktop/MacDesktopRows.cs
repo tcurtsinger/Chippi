@@ -29,12 +29,12 @@ public sealed class MacDesktopRows : UserControl
     private readonly ToggleButton _magnify = Switch("Magnification");
     private readonly Slider _size = new() { Minimum = MacDesktopSettings.MinMagnified, Maximum = MacDesktopSettings.MaxMagnified, Width = SettingsLayout.ComboWidth, IsSnapToTickEnabled = true, TickFrequency = 4, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _error = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
-    private readonly Card _items = new();
-    private readonly Button _add = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly FrameworkElement _surfaces, _barRows, _dockRows;
+    private readonly Card _items = new(), _tiles = new();
+    private readonly Button _add = new() { VerticalAlignment = VerticalAlignment.Center }, _addTile = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly FrameworkElement _surfaces, _barRows, _tileRows, _dockRows;
     private readonly ToggleButton _folders = Switch("Open folders in Finder");
     private readonly FrameworkElement? _foldersRow;
-    private string _itemsKey = "";
+    private string _itemsKey = "", _tilesKey = "";
     private bool _updating, _shownAsOn;
 
     public MacDesktopRows(MacDesktopModule module)
@@ -61,13 +61,12 @@ public sealed class MacDesktopRows : UserControl
         }
         _surfaces = SettingsLayout.Card([.. surfaces]);
         _surfaces.Margin = new Thickness(0, 8, 0, 0);
-        var plus = new LucideIcon { Data = LucideIcons.Plus, Size = 14, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        plus.SetResourceReference(LucideIcon.BrushProperty, "TextPrimaryBrush");
-        _add.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { plus, new TextBlock { Text = "Add item", VerticalAlignment = VerticalAlignment.Center } } };
-        _add.SetResourceReference(StyleProperty, "SecondaryButtonStyle");
-        AutomationProperties.SetName(_add, "Add item");
+        AddButton(_add, "Add item");
         _add.Click += (_, _) => AddMenu();
         _barRows = new StackPanel { Children = { SettingsLayout.Section("Menu bar", _add), _items } };
+        AddButton(_addTile, "Add tile");
+        _addTile.Click += (_, _) => AddTileMenu();
+        _tileRows = new StackPanel { Children = { SettingsLayout.Section("Control Center", _addTile), _tiles } };
         _dockRows = new StackPanel
         {
             Children =
@@ -88,6 +87,7 @@ public sealed class MacDesktopRows : UserControl
                 _error,
                 _surfaces,
                 _barRows,
+                _tileRows,
                 _dockRows,
             },
         };
@@ -187,8 +187,10 @@ public sealed class MacDesktopRows : UserControl
             _size.Value = s.MagnifiedSize;
             _size.IsEnabled = s.Magnify;
             RefreshItems();
+            RefreshTiles();
             Dim(_surfaces, s.IsMac);
             Dim(_barRows, s.IsMac && s.MenuBar);
+            Dim(_tileRows, s.IsMac && s.MenuBar);
             Dim(_dockRows, s.IsMac && s.Dock);
             if (_module.Error is { } error)
             {
@@ -214,16 +216,31 @@ public sealed class MacDesktopRows : UserControl
         _items.Children.Clear();
         for (int i = 0; i < shown.Count; i++)
             _items.Children.Add(ItemRow(shown, i));
-        _items.Children.Add(Row(null, MenuBarController.Clock, "Clock", Lock()));
+        _items.Children.Add(Row(null, MenuBar.Glyphs.Of(MenuBarController.Clock), "Clock", Lock()));
+    }
+
+    private static void AddButton(Button button, string text)
+    {
+        var plus = new LucideIcon { Data = LucideIcons.Plus, Size = 14, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        plus.SetResourceReference(LucideIcon.BrushProperty, "TextPrimaryBrush");
+        button.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { plus, new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center } } };
+        button.SetResourceReference(StyleProperty, "SecondaryButtonStyle");
+        AutomationProperties.SetName(button, text);
     }
 
     private FrameworkElement ItemRow(IReadOnlyList<string> shown, int index)
     {
         string id = shown[index];
-        string name = BarItems.Find(id)?.Name ?? id;
+        return OrderRow(shown, index, BarItems.Find(id)?.Name ?? id, MenuBar.Glyphs.Of(id),
+            to => Move(_items, shown, id, to, SaveItems), () => SaveItems(shown, BarItems.Removed(shown, id)));
+    }
+
+    /// <summary>A row of an ordered list: a grip that drags or steps it, its glyph and name, and Move up, Move down and Remove.</summary>
+    private static FrameworkElement OrderRow(IReadOnlyList<string> shown, int index, string name, Geometry glyph, Action<int> moveTo, Action remove)
+    {
         var handle = new DragHandle { Width = 16, Height = 24, ToolTip = "Reorder" };
         AutomationProperties.SetName(handle, $"Reorder {name}");
-        handle.MoveRequested += (_, delta) => Move(shown, id, index + delta);
+        handle.MoveRequested += (_, delta) => moveTo(index + delta);
         double distance = 0;
         int target = index;
         handle.DragStarted += (_, _) => { distance = 0; target = index; };
@@ -236,25 +253,25 @@ public sealed class MacDesktopRows : UserControl
         handle.DragCompleted += (_, e) =>
         {
             if (!e.Canceled)
-                Move(shown, id, target);
+                moveTo(target);
         };
         var more = new IconButton { Icon = LucideIcons.Ellipsis, ToolTip = $"Options for {name}", VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(more, $"Options for {name}");
         more.Click += (_, _) => Menu(more,
         [
-            new("Move up", () => Move(shown, id, index - 1), index > 0),
-            new("Move down", () => Move(shown, id, index + 1), index + 1 < shown.Count),
-            new("Remove", () => SaveItems(shown, BarItems.Removed(shown, id)), Divider: true),
+            new("Move up", () => moveTo(index - 1), index > 0),
+            new("Move down", () => moveTo(index + 1), index + 1 < shown.Count),
+            new("Remove", remove, Divider: true),
         ]);
-        return Row(handle, id, name, more);
+        return Row(handle, glyph, name, more);
     }
 
     /// <summary>A grip (or its room), the item's glyph, its name, and what ends the row.</summary>
-    private static Border Row(DragHandle? handle, string id, string name, FrameworkElement end)
+    private static Border Row(DragHandle? handle, Geometry glyphData, string name, FrameworkElement end)
     {
         FrameworkElement grip = handle is not null ? handle : new Border { Width = 16 };
         grip.Margin = new Thickness(0, 0, 16, 0);
-        var glyph = new LucideIcon { Data = MenuBar.Glyphs.Of(id), Size = 16, Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
+        var glyph = new LucideIcon { Data = glyphData, Size = 16, Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
         glyph.SetResourceReference(LucideIcon.BrushProperty, "TextSecondaryBrush");
         var label = new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         DockPanel.SetDock(grip, System.Windows.Controls.Dock.Left);
@@ -271,15 +288,15 @@ public sealed class MacDesktopRows : UserControl
         return new Border { Width = 32, Child = glyph, ToolTip = "Always last" };
     }
 
-    private void Move(IReadOnlyList<string> shown, string id, int to)
+    private static void Move(Card card, IReadOnlyList<string> shown, string id, int to, Action<IReadOnlyList<string>, IReadOnlyList<string>> save)
     {
-        var moved = BarItems.Moved(shown, id, to);
+        var moved = Chippi.Features.MacDesktop.ControlCenter.ItemOrder.Moved(shown, id, to);
         if (ReferenceEquals(moved, shown))
             return;
-        SaveItems(shown, moved);
+        save(shown, moved);
         // The grip keeps the keyboard, so Up and Down can be pressed again.
         int at = moved.ToList().IndexOf(id);
-        if (_items.Children.OfType<Border>().ElementAtOrDefault(at)?.Child is DockPanel row)
+        if (card.Children.OfType<Border>().ElementAtOrDefault(at)?.Child is DockPanel row)
             row.Children.OfType<DragHandle>().FirstOrDefault()?.Focus();
     }
 
@@ -302,6 +319,43 @@ public sealed class MacDesktopRows : UserControl
         }
         if (choices.Count > 0)
             Menu(_add, choices);
+    }
+
+    // ----- Control Center's tiles -----
+
+    /// <summary>A row per tile in the panel, in order. Built again only when the tiles or what can be added change.</summary>
+    private void RefreshTiles()
+    {
+        var shown = _module.ControlTilesShown;
+        _addTile.IsEnabled = _module.ControlTilesToAdd.Count > 0;
+        string key = string.Join('|', shown);
+        if (key == _tilesKey && _tiles.Children.Count > 0)
+            return;
+        _tilesKey = key;
+        _tiles.Children.Clear();
+        for (int i = 0; i < shown.Count; i++)
+        {
+            string id = shown[i];
+            _tiles.Children.Add(OrderRow(shown, i, CcTileName(id), ControlCenter.ControlCenterView.TileGlyph(id),
+                to => Move(_tiles, shown, id, to, SaveTiles), () => SaveTiles(shown, Chippi.Features.MacDesktop.ControlCenter.ItemOrder.Removed(shown, id))));
+        }
+    }
+
+    private static string CcTileName(string id) => Chippi.Features.MacDesktop.ControlCenter.CcTiles.Find(id)?.Name ?? id;
+
+    /// <summary>Saves an edit of the tiles; a tile whose feature is off has no row and stays saved where it was.</summary>
+    private void SaveTiles(IReadOnlyList<string> before, IReadOnlyList<string> after) =>
+        Save(s => s with { ControlTiles = Chippi.Features.MacDesktop.ControlCenter.CcTiles.Kept(s.ControlTiles, before, after) });
+
+    /// <summary>Add tile: the tiles not in the panel whose feature runs. A pick goes at the end.</summary>
+    private void AddTileMenu()
+    {
+        var shown = _module.ControlTilesShown;
+        var choices = _module.ControlTilesToAdd
+            .Select(id => new Choice(CcTileName(id), () => SaveTiles(shown, Chippi.Features.MacDesktop.ControlCenter.CcTiles.Added(shown, id)), Glyph: ControlCenter.ControlCenterView.TileGlyph(id)))
+            .ToList();
+        if (choices.Count > 0)
+            Menu(_addTile, choices);
     }
 
     private sealed record Choice(string Label, Action Run, bool Enabled = true, Geometry? Glyph = null, bool Divider = false);

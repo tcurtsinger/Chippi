@@ -432,6 +432,7 @@ public sealed class IslandHost : IDisposable
         mac.ClosePage = key => _window.ClosePressed(key);
         mac.IslandPressed = () => _window.PressFromBar(_islandKey, _islandClick);
         mac.IslandMenu = () => _menu;
+        _window.FeedControlCenter(mac.ControlCenter);
         _window.SpotShowing += (open, page, monitor) => _shell.MacDesktop?.SetPage(open, page, monitor);
         mac.Changed += () => _dispatcher.BeginInvoke(ApplyBarIsland);
         ApplyBarIsland();

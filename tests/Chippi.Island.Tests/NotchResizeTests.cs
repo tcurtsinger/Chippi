@@ -3,6 +3,7 @@
 
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Chippi.App.Island;
 using Chippi.Core.Modules;
 
@@ -93,18 +94,30 @@ public sealed class NotchResizeTests
             try
             {
                 // From Controls (the rail's height) to the taller page: step the clock a frame's worth at a time until a
-                // rendered frame has the shape strictly between where it started and where it's heading.
+                // rendered frame has the shape strictly between where it started and where it's heading. The clock moves
+                // only after a frame has drawn the last step, so a runner that renders rarely can't skip past the middle.
                 double start = Height(panel), target = 30 + 2 + 230 + 10;
                 Assert.True(target > start + 20, $"{start}");
-                panel.ShowPage("system-monitor");
-                IslandWindowTests.PumpUntil(() =>
+                int frames = 0, stepped = 0;
+                EventHandler counted = (_, _) => frames++;
+                CompositionTarget.Rendering += counted;
+                try
                 {
-                    double h = Height(panel);
-                    if (h > start + 1 && h < target - 1)
-                        return true;
-                    now += System.Diagnostics.Stopwatch.Frequency / 200; // 5 ms of a 180 ms page change
-                    return false;
-                });
+                    panel.ShowPage("system-monitor");
+                    IslandWindowTests.PumpUntil(() =>
+                    {
+                        double h = Height(panel);
+                        if (h > start + 1 && h < target - 1)
+                            return true;
+                        if (frames > stepped)
+                        {
+                            stepped = frames;
+                            now += System.Diagnostics.Stopwatch.Frequency / 200; // 5 ms of a 180 ms page change
+                        }
+                        return false;
+                    });
+                }
+                finally { CompositionTarget.Rendering -= counted; }
                 Assert.True(panel.IsMorphing);
                 double before = Height(panel);
 

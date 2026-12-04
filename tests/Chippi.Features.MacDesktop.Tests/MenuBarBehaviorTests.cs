@@ -289,7 +289,7 @@ public sealed class BarItemsTests
         foreach (var item in BarItems.All)
         {
             var press = BarItems.Press(item.Id);
-            bool needsTarget = press.Kind is not (BarPressKind.Sound or BarPressKind.HiddenIcons or BarPressKind.Home);
+            bool needsTarget = press.Kind is not (BarPressKind.Sound or BarPressKind.HiddenIcons or BarPressKind.Home or BarPressKind.Controls);
             Assert.Equal(needsTarget, press.Target.Length > 0);
             Assert.NotEqual(LucideIcons.LayoutGrid, Glyphs.Of(item.Id)); // its own glyph
         }
@@ -540,18 +540,22 @@ public sealed class MenuBarOffscreenTests
     }
 
     [Fact]
-    public void TheIconOfThePageShowingIsLitAndControlsForTheRest() => OnBar((_, controller) =>
+    public void TheIconOfThePageShowingIsLitAndControlsOnlyForControlCenter() => OnBar((_, controller) =>
     {
         var bar = Bar(controller, InkStrip.Flat(0), "Notepad", ["File"], StartItems, Status(laptop: false));
         bar.LayOut(1920);
         Assert.Null(bar.Lit);
         bar.SetPage(true, "clipboard");
         Assert.Equal(BarItems.Clipboard, bar.Lit);
-        bar.SetPage(true, "scratchpad"); // no icon of its own on this bar
-        Assert.Equal(BarItems.Controls, bar.Lit);
+        bar.SetPage(true, "scratchpad"); // no icon of its own on this bar: nothing is lit
+        Assert.Null(bar.Lit);
         bar.SetPage(true, null); // the home
-        Assert.Equal(BarItems.Controls, bar.Lit);
+        Assert.Null(bar.Lit);
         bar.SetPage(false, "clipboard");
+        Assert.Null(bar.Lit);
+        bar.SetControls(true);
+        Assert.Equal(BarItems.Controls, bar.Lit);
+        bar.SetControls(false);
         Assert.Null(bar.Lit);
     });
 
@@ -562,9 +566,9 @@ public sealed class MenuBarOffscreenTests
         Assert.Equal(BarItems.Clipboard, BarItems.Lit("clipboard", shown, recording: false));
         Assert.Equal(BarItems.Search, BarItems.Lit("command-bar", shown, recording: false));
         Assert.Equal(BarItems.Record, BarItems.Lit("recording", shown, recording: false));
-        Assert.Equal(BarItems.Controls, BarItems.Lit("recording", shown, recording: true)); // Record is the Stop button then
-        Assert.Equal(BarItems.Controls, BarItems.Lit("shelf", shown, recording: false));
-        Assert.Equal(BarItems.Controls, BarItems.Lit(null, shown, recording: false));
+        Assert.Null(BarItems.Lit("recording", shown, recording: true)); // Record is the Stop button then
+        Assert.Null(BarItems.Lit("shelf", shown, recording: false));
+        Assert.Null(BarItems.Lit(null, shown, recording: false));
         Assert.Null(BarItems.Lit("shelf", [BarItems.Sound], recording: false));
 
         Assert.True(BarItems.OpensPage(BarItems.Clipboard, recording: false));
@@ -593,34 +597,94 @@ public sealed class MenuBarOffscreenTests
     }
 
     [Fact]
-    public void ControlsClosesThePanelWhileItIsTheLitIcon() => OnBar((shell, controller) =>
+    public void ControlsOpensOnlyControlCenterSwappingOutAPageThere() => OnBar((shell, controller) =>
     {
-        string? showing = "shelf";
-        bool open = true;
+        var surface = new FakeSurface();
+        controller.MakeControlCenter = (model, _) => surface.With(model);
         var asked = new List<string?>();
         int homes = 0;
-        shell.ClosePage = key =>
-        {
-            asked.Add(key);
-            if (!open || showing != key)
-                return false;
-            open = false;
-            return true;
-        };
+        shell.ClosePage = key => { asked.Add(key); return true; };
         shell.OpenHome = () => homes++;
+        nint main = Chippi.UI.Displays.DisplayCatalog.Main;
 
-        // Shelf has no icon on the bar: Controls is lit for it, and a press on Controls closes it.
+        // Shelf shows in the spot: Controls swaps it for Control Center there, and never opens the home.
         controller.SetPage(true, "shelf", 0);
         controller.Press(BarItems.Controls);
-        Assert.False(open);
+        Assert.Equal(["shelf"], asked);
+        Assert.Equal([main], surface.Opened);
+        Assert.True(surface.IsOpen);
         Assert.Equal(0, homes);
-        Assert.Equal([null, "shelf"], asked);
 
-        // Nothing showing: Controls opens the home.
+        // A second press closes it and gives the keyboard back.
+        controller.Press(BarItems.Controls);
+        Assert.False(surface.IsOpen);
+        Assert.Equal([true], surface.Hidden);
+
+        // Another item, a page opening in the spot or the island close it.
         controller.SetPage(false, null, 0);
         controller.Press(BarItems.Controls);
-        Assert.Equal(1, homes);
+        controller.Press(BarItems.Microphone);
+        Assert.False(surface.IsOpen);
+        controller.Press(BarItems.Controls);
+        controller.SetPage(true, "clipboard", 0);
+        Assert.False(surface.IsOpen);
+        controller.Press(BarItems.Controls);
+        controller.IslandPressed();
+        Assert.False(surface.IsOpen);
+        Assert.Equal([true, false, false, false], surface.Hidden);
+        Assert.Equal(0, homes);
+
+        // Warming builds the one surface the presses use, without opening it.
+        controller.WarmControlCenterAsync().GetAwaiter().GetResult();
+        Assert.Equal(1, surface.Warmed);
+        Assert.False(surface.IsOpen);
     });
+
+    /// <summary>Control Center without a window: what the bar asked of it.</summary>
+    private sealed class FakeSurface : Chippi.Features.MacDesktop.ControlCenter.ICcSurface
+    {
+        public readonly List<nint> Opened = [];
+        public readonly List<bool> Hidden = [];
+        private Chippi.Features.MacDesktop.ControlCenter.CcModel? _model;
+
+        public FakeSurface With(Chippi.Features.MacDesktop.ControlCenter.CcModel model)
+        {
+            _model = model;
+            return this;
+        }
+
+        public bool IsOpen { get; private set; }
+        public nint Monitor { get; private set; }
+        public Chippi.Features.MacDesktop.ControlCenter.CcModel Model => _model!;
+        public event Action? Shut;
+        public event Action? Edit { add { } remove { } }
+
+        public int Warmed { get; private set; }
+
+        public Task WarmAsync()
+        {
+            Warmed++;
+            return Task.CompletedTask;
+        }
+
+        public Task OpenAsync(nint monitor)
+        {
+            Opened.Add(monitor);
+            (IsOpen, Monitor) = (true, monitor);
+            return Task.CompletedTask;
+        }
+
+        public void Hide(bool giveBack)
+        {
+            if (!IsOpen)
+                return;
+            IsOpen = false;
+            Hidden.Add(giveBack);
+            Shut?.Invoke();
+        }
+
+        public void Close() => IsOpen = false;
+    }
 
     [Fact]
     public void AStateRidesBesideTheIslandUnlessTheBarHasItsIconOrTheIslandShowsIt()

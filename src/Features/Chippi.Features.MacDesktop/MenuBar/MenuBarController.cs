@@ -42,6 +42,11 @@ internal sealed class MenuBarController : IDisposable
     private BarIslandFace? _face;
     private (bool Open, string? Page, nint Monitor) _page;
     private nint _titlesWindow;
+    private ControlCenter.ICcSurface? _cc;
+
+    /// <summary>Makes Control Center's surface: the window; tests stand in for it.</summary>
+    internal Func<ControlCenter.CcModel, Func<Point, bool>, ControlCenter.ICcSurface> MakeControlCenter { get; set; } =
+        (model, keeps) => new ControlCenter.ControlCenterWindow(model, keeps);
     private bool _elevated, _disposed;
 
     /// <summary>The newest reading of any display: a new bar starts with it, not with a guess. Kept while the mode is off and on again.</summary>
@@ -72,6 +77,8 @@ internal sealed class MenuBarController : IDisposable
         _status.Start();
         _clock.Start();
         _wallpaperPoll.Start();
+        // Control Center is built once while the app sits idle, with nothing shown, so the first press is as quick as the rest.
+        _dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => _ = WarmControlCenterAsync());
         // What the Start menu calls each app ("Steam", not its window's helper program): read once, off this thread, and
         // the bar names the app in front again when it's in.
         AppNames.CatalogRead += OnCatalogRead;
@@ -150,6 +157,9 @@ internal sealed class MenuBarController : IDisposable
     {
         _page = (open, page, monitor == 0 ? DisplayCatalog.Main : monitor);
         ForEach(b => b.SetPage(_page.Open && b.Monitor == _page.Monitor, page));
+        // A page opening in the spot takes it from Control Center.
+        if (open && _cc is { IsOpen: true } cc && cc.Monitor == _page.Monitor)
+            cc.Hide(giveBack: false);
     }
 
     /// <summary>The icon lit on <paramref name="monitor"/>'s bar now (0 for the main display's), or null.</summary>
@@ -181,6 +191,7 @@ internal sealed class MenuBarController : IDisposable
         if (_disposed)
             return;
         Shell.Pressed.Set(DisplayCatalog.Main, Environment.TickCount64);
+        _cc?.Hide(giveBack: false); // the notch goes back to the island
         Shell.IslandPressed();
     }
 
@@ -505,6 +516,8 @@ internal sealed class MenuBarController : IDisposable
         if (_disposed)
             return;
         Shell.Pressed.Set(monitor, Environment.TickCount64); // a page this press opens goes to the spot on this display
+        if (id != BarItems.Controls)
+            _cc?.Hide(giveBack: false);
         if (id == Clock)
         {
             // Windows' own notifications, where Windows opens them.
@@ -531,6 +544,9 @@ internal sealed class MenuBarController : IDisposable
                     break;
                 Shell.OpenHome();
                 break;
+            case BarPressKind.Controls:
+                ToggleControlCenter(monitor);
+                break;
             case BarPressKind.Record:
                 // While recording, the item is the Stop button.
                 if (_states.Recording is not null)
@@ -552,6 +568,78 @@ internal sealed class MenuBarController : IDisposable
                 break;
         }
     }
+
+    /// <summary>
+    /// The Controls icon: Control Center opens under this bar's right end, taking the spot from a page open there; a second
+    /// press closes it and gives the keyboard back.
+    /// </summary>
+    private void ToggleControlCenter(nint monitor)
+    {
+        nint on = monitor == 0 ? DisplayCatalog.Main : monitor;
+        if (_cc is { IsOpen: true } open)
+        {
+            bool here = open.Monitor == on;
+            open.Hide(giveBack: here);
+            if (here)
+                return;
+        }
+        if (_page.Open && _page.Monitor == on)
+            Shell.ClosePage(_page.Page);
+        _ = OpenControlCenterAsync(on);
+    }
+
+    /// <summary>Builds Control Center and fills it once, offscreen: what its first press would otherwise wait on.</summary>
+    internal async Task WarmControlCenterAsync()
+    {
+        if (_disposed)
+            return;
+        try { await Surface().WarmAsync(); }
+        catch (Exception ex) { Log.Warn("macOS shell: warming Control Center failed", ex); }
+    }
+
+    private ControlCenter.ICcSurface Surface()
+    {
+        if (_cc is null)
+        {
+            var model = new ControlCenter.CcModel(Shell.System, Shell.ControlCenter, Shell.Context.IsFeatureRunning, Shell.ControlTiles)
+            {
+                RunCommand = RunAsync,
+                OpenAddress = Open,
+            };
+            _cc = MakeControlCenter(model, KeepsPanel);
+            _cc.Shut += () => ForEach(b => b.SetControls(false));
+            _cc.Edit += () => Shell.EditControlCenter();
+        }
+        return _cc;
+    }
+
+    private async Task OpenControlCenterAsync(nint monitor)
+    {
+        _cc = Surface();
+        _cc.Model.OpenPage = key =>
+        {
+            Shell.Pressed.Set(monitor, Environment.TickCount64); // the page opens in this display's spot
+            Shell.Context.OpenIslandPage(key);
+        };
+        try { await _cc.OpenAsync(monitor); }
+        catch (Exception ex)
+        {
+            Log.Warn("macOS shell: Control Center didn't open", ex);
+            return;
+        }
+        if (_cc.IsOpen && !_disposed)
+            ForEach(b => b.SetControls(b.Monitor == monitor));
+    }
+
+    /// <summary>Runs a command by its key and waits for it.</summary>
+    private async Task RunAsync(string key)
+    {
+        var command = Shell.Context.Commands().FirstOrDefault(c => c.Key == key) ?? throw new InvalidOperationException($"nothing runs {key}");
+        await command.Run();
+    }
+
+    /// <summary>Control Center, for the tests; null until first opened.</summary>
+    internal ControlCenter.ICcSurface? ControlCenterSurface => _cc;
 
     /// <summary>Runs one of Chippi's commands by its key, as Search and a shortcut would.</summary>
     private void Run(string key)
@@ -720,6 +808,8 @@ internal sealed class MenuBarController : IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        _cc?.Close();
+        _cc = null;
         _clock.Stop();
         _wallpaperPoll.Stop();
         _status.Dispose();
