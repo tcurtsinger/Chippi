@@ -16,15 +16,16 @@ public static class DockLayout
     public static readonly TimeSpan LabelCarry = TimeSpan.FromMilliseconds(300);
 
     /// <summary>
-    /// Whether a press that missed every icon shows the desktop: anywhere on the dock at rest (its ends and the gaps between
-    /// icons), and while the icons are magnified only before the first icon or after the last, as drawn, so a press that
-    /// just missed a grown icon doesn't hide every window.
+    /// Whether a press shows the desktop. The dock's ends are everything outside the icons' resting extent
+    /// (<paramref name="restStart"/> to <paramref name="restEnd"/>, centred where the row is now): a press there counts
+    /// even where a grown icon is drawn over it, so the end never moves away from the pointer going for it. Inside, a press
+    /// between icons counts only at rest; while they're magnified it may just have missed a grown icon.
     /// </summary>
+    public static bool ShowsDesktop(double along, double restStart, double restEnd, bool onIcon, bool magnified) =>
+        along < restStart || along > restEnd || (!onIcon && !magnified);
+
     /// <summary>How far past each end of the shelf a press still counts as the dock's end while the icons are magnified.</summary>
     public const double EndReach = 24;
-
-    public static bool ShowsDesktop(double along, double firstIcon, double lastIcon, bool magnified) =>
-        !magnified || along < firstIcon || along > lastIcon;
 
     /// <summary>A minimized window's slot: the app's icon in its corner, this big.</summary>
     public const double SlotBadge = 18;

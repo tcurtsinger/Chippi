@@ -212,12 +212,15 @@ public sealed class DockPart2Tests
     // ----- Show desktop -----
 
     [Fact]
-    public void Show_desktop_takes_gaps_at_rest_and_only_the_ends_while_magnified()
+    public void Show_desktop_takes_the_ends_outside_the_resting_icons_even_under_a_grown_one()
     {
-        Assert.True(DockLayout.ShowsDesktop(300, 100, 900, magnified: false)); // a gap between icons at rest
-        Assert.False(DockLayout.ShowsDesktop(300, 100, 900, magnified: true));
-        Assert.True(DockLayout.ShowsDesktop(90, 100, 900, magnified: true));
-        Assert.True(DockLayout.ShowsDesktop(910, 100, 900, magnified: true));
+        // Icons rest from 100 to 900 along the dock.
+        Assert.True(DockLayout.ShowsDesktop(97, 100, 900, onIcon: true, magnified: true)); // a grown Start icon drawn over the end
+        Assert.True(DockLayout.ShowsDesktop(903, 100, 900, onIcon: true, magnified: true));
+        Assert.True(DockLayout.ShowsDesktop(97, 100, 900, onIcon: false, magnified: false));
+        Assert.True(DockLayout.ShowsDesktop(300, 100, 900, onIcon: false, magnified: false)); // a gap between icons at rest
+        Assert.False(DockLayout.ShowsDesktop(300, 100, 900, onIcon: false, magnified: true)); // just missed a grown icon
+        Assert.False(DockLayout.ShowsDesktop(300, 100, 900, onIcon: true, magnified: false));
     }
 
     // ----- Minimized windows -----

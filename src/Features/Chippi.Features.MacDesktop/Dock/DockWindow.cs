@@ -164,6 +164,26 @@ internal sealed class DockWindow : Window
         };
         _root.Drop += (_, _) => Magnify(null);
         // A press on an empty spot of the dock (no icon took it) shows the desktop.
+        // The dock's ends show the desktop before any icon sees the press: a grown icon drawn over the end doesn't take it.
+        _root.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (!_dock.Settings.ShowDesktop || _dragging || _pressed is not null || !OverShelf(e.GetPosition(_row)))
+                return;
+            var at = e.GetPosition(_root);
+            if (!AtEnd(at, out double start, out double end))
+                return;
+            Chippi.Core.Diagnostics.Log.Info($"macOS shell: end press at {Along(at):0} (icons rest {start:0} to {end:0}) over {Under(e.OriginalSource)}");
+            e.Handled = true;
+            _endPress = true;
+        };
+        _root.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (!_endPress)
+                return;
+            _endPress = false;
+            e.Handled = true;
+            _dock.ToggleDesktop();
+        };
         foreach (var empty in new FrameworkElement[] { _shelf, _band })
         {
             empty.MouseLeftButtonDown += (_, e) => { if (!e.Handled) _emptyPress = true; };
@@ -696,19 +716,40 @@ internal sealed class DockWindow : Window
 
     private bool _emptyPress;
 
+    private bool _endPress;
+
+    /// <summary>A press between icons (the ends are taken earlier, <see cref="AtEnd"/>): only at rest.</summary>
     private void EmptyPress(Point at)
     {
-        if (!_dock.Settings.ShowDesktop)
+        if (!_dock.Settings.ShowDesktop || _tiles.Count == 0)
             return;
-        var icons = _tiles.Where(t => !t.IsDivider).ToList();
-        if (icons.Count == 0)
-            return;
-        Rect Drawn(DockTile tile) => tile.Art.TransformToAncestor(_root).TransformBounds(new Rect(tile.Art.RenderSize));
-        var first = Drawn(icons[0]);
-        var last = Drawn(icons[^1]);
-        bool magnified = _band.Visibility == Visibility.Visible;
-        if (DockLayout.ShowsDesktop(Along(at), Horizontal ? first.Left : first.Top, Horizontal ? last.Right : last.Bottom, magnified))
+        AtEnd(at, out double start, out double end);
+        if (DockLayout.ShowsDesktop(Along(at), start, end, onIcon: false, magnified: _band.Visibility == Visibility.Visible))
             _dock.ToggleDesktop();
+    }
+
+    /// <summary>
+    /// Whether <paramref name="at"/> is past the icons' resting extent: where the row's tiles would end at rest, centred on
+    /// the row as it is now (it grows about its middle).
+    /// </summary>
+    private bool AtEnd(Point at, out double start, out double end)
+    {
+        double rest = _tiles.Sum(t => t.Rest + DockLayout.Gap);
+        double middle = (Horizontal ? _row.ActualWidth : _row.ActualHeight) / 2;
+        double from = middle - rest / 2, to = from + rest - DockLayout.Gap;
+        Point Local(double along) => Horizontal ? new Point(along, _row.ActualHeight / 2) : new Point(_row.ActualWidth / 2, along);
+        start = Along(_row.TranslatePoint(Local(from), _root));
+        end = Along(_row.TranslatePoint(Local(to), _root));
+        return _tiles.Count > 0 && DockLayout.ShowsDesktop(Along(at), start, end, onIcon: true, magnified: true);
+    }
+
+    /// <summary>What a press landed on, for the log: the tile's key, or the element's kind.</summary>
+    private static string Under(object source)
+    {
+        for (var node = source as DependencyObject; node is not null; node = VisualTreeHelper.GetParent(node))
+            if (node is DockTile tile)
+                return "tile " + tile.Key;
+        return source.GetType().Name;
     }
 
     // ----- The name above an icon -----
