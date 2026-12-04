@@ -109,7 +109,9 @@ public sealed class NotchResizeTests
 
                 // The page grows mid-change: with the clock held, the shape stays where it's drawn.
                 body.Height = 290;
-                IslandWindowTests.Pump(TimeSpan.FromMilliseconds(100)); // frames render; the clock doesn't move
+                panel.UpdateLayout(); // the page measures its new height
+                IslandWindowTests.Pump(TimeSpan.Zero);
+                panel.StepFrame(); // the next frame, with the clock still held: the one that would jump
                 Assert.Equal(before, Height(panel), 1);
                 Assert.True(panel.IsMorphing);
             }
