@@ -280,6 +280,18 @@ public partial class App : Application
         shell.MacDesktop = new Chippi.Features.MacDesktop.MacDesktopModule(shell.Island, () =>
             string.Equals(shell.Services.DataRoot, Chippi.Core.Modules.ModuleServices.DefaultDataRoot, StringComparison.OrdinalIgnoreCase));
         shell.Registry.Register(shell.MacDesktop);
+        // Control Center's Sound chevron lists Audio routing's outputs.
+        shell.MacDesktop.ControlCenter.Outputs = () =>
+        {
+            string? inUse = routing.InUse(Chippi.Audio.AudioFlow.Render);
+            return [.. routing.Snapshot.Active(Chippi.Audio.AudioFlow.Render).Where(e => !Chippi.Audio.VbCable.IsCable(e))
+                .Select(e => new Chippi.Features.MacDesktop.ControlCenter.CcOutput(e.Id, e.Name, string.Equals(e.Id, inUse, StringComparison.OrdinalIgnoreCase)))];
+        };
+        shell.MacDesktop.ControlCenter.UseOutput = async id =>
+        {
+            await routing.UseAsync(Chippi.Audio.AudioFlow.Render, id);
+            return true;
+        };
         // Finder: the macOS shell's file browser (Shared/finder-brief.md). Its dock tile and bar item show while it runs.
         shell.Registry.Register(new Chippi.Features.Finder.FinderModule());
 

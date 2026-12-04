@@ -1126,6 +1126,23 @@ public partial class IslandPanelWindow : Window
     private const string KeepAwakeKey = "keep-awake";
 
     /// <summary>
+    /// Control Center's Chippi side, read from the same tiles as Controls: Keep awake (with its status), the microphone
+    /// (on while live), Sound's and Display's levels and a Now Playing row of its own.
+    /// </summary>
+    internal void FeedControlCenter(Chippi.Features.MacDesktop.ControlCenter.CcSources sources)
+    {
+        sources.KeepAwake = () => _groups.FirstOrDefault(g => g.Key == KeepAwakeKey) is { Toggle: { } awake } group
+            ? new(Read("keep-awake state", awake.IsOn, false), group.Status is { Length: > 0 } status ? status : null, awake.Toggle)
+            : null;
+        sources.Mic = () => _groups.SelectMany(g => g.Parts).Select(p => p.Spec.Toggle).FirstOrDefault(t => t?.Name == "Microphone") is { } mic
+            ? new(!Read("microphone state", mic.IsOn, false), null, mic.Toggle)
+            : null;
+        sources.Sound = () => _groups.Select(g => g.Volume).FirstOrDefault(v => v is not null);
+        sources.Display = () => _groups.Select(g => g.Brightness).FirstOrDefault(v => v is not null);
+        sources.NowPlaying = _media is { } media ? () => new NotchNowPlaying(media, NotchNowPlaying.Kind.Row) : null;
+    }
+
+    /// <summary>
     /// A feature's state for the home (<paramref name="what"/>, such as "keep-awake status"), read so that one that throws
     /// (a module stopping as it's read) doesn't stop the others refreshing: it gets <paramref name="fallback"/>, logged once
     /// until it reads again.

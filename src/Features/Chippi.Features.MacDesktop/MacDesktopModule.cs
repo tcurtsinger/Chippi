@@ -108,6 +108,17 @@ public sealed class MacDesktopModule : IFeatureModule
         }
     }
 
+    /// <summary>What the island's side gives Control Center (its switches, levels, media row, outputs); set by Chippi.App.</summary>
+    public global::Chippi.Features.MacDesktop.ControlCenter.CcSources ControlCenter { get; } = new();
+
+    /// <summary>Control Center's tiles as they show now, in order.</summary>
+    public IReadOnlyList<string> ControlTilesShown => _shell is null ? [] : Chippi.Features.MacDesktop.ControlCenter.CcTiles.Shown(Settings.ControlTiles, TileAvailable);
+
+    /// <summary>The tiles Edit's Add offers now.</summary>
+    public IReadOnlyList<string> ControlTilesToAdd => _shell is null ? [] : Chippi.Features.MacDesktop.ControlCenter.CcTiles.CanAdd(ControlTilesShown, TileAvailable);
+
+    private bool TileAvailable(string id) => _context is { } context && Chippi.Features.MacDesktop.ControlCenter.CcTiles.Available(id, context.IsFeatureRunning);
+
     /// <summary>The menu bar's items as they show now, left to right.</summary>
     public IReadOnlyList<string> BarItemsShown => _shell is { } shell ? BarItems.Shown(Settings.BarItems, shell.Availability()) : [];
 
@@ -195,6 +206,11 @@ public sealed class MacDesktopModule : IFeatureModule
         }
         _shell.IslandOn = () => Settings.ShowsIsland && _widgetOn;
         _shell.BarItems = () => Settings.BarItems;
+        _shell.ControlCenter = ControlCenter;
+        _shell.ControlTiles = () => Settings.ControlTiles;
+        // Only the real profile's Chippi switches the real radios and theme; dev profiles and tests get fakes.
+        _shell.System = Chippi.Features.MacDesktop.ControlCenter.CcSystem.For(devProfile: !_canTakeTaskbar());
+        _shell.EditControlCenter = () => context.OpenSettingsPage("module:" + Id);
         // A dev profile or a test never touches the real taskbar, not even to give it back.
         _takeover = _canTakeTaskbar() ? new TaskbarTakeover(_taskbars(), new TaskbarJournal(TaskbarJournal.DefaultPath)) : null;
         _events = new ShellEvents();

@@ -347,8 +347,8 @@ internal sealed class MenuBarWindow : Window
     }
 
     /// <summary>
-    /// The page showing in the spot on this bar's display (null for the home), or none: the page's own icon is lit, or
-    /// Controls for a page without one.
+    /// The page showing in the spot on this bar's display (null for the home), or none: the page's own icon is lit; a
+    /// page without one lights nothing.
     /// </summary>
     public void SetPage(bool open, string? page)
     {
@@ -356,15 +356,25 @@ internal sealed class MenuBarWindow : Window
         ApplyLit();
     }
 
+    private bool _controls;
+
+    /// <summary>Control Center is open under this bar, or not: Controls is lit only while it is.</summary>
+    public void SetControls(bool open)
+    {
+        _controls = open;
+        ApplyLit();
+    }
+
     private void ApplyLit()
     {
-        string? lit = _pageOpen ? BarItems.Lit(_page, ItemsShowing, _states.Recording is not null) : null;
+        string? lit = Lit;
         foreach (var (id, item) in _items)
             item.SetOpen(id == lit);
     }
 
     /// <summary>The item lit now, for the tests.</summary>
-    internal string? Lit => _pageOpen ? BarItems.Lit(_page, ItemsShowing, _states.Recording is not null) : null;
+    internal string? Lit => _controls && ItemsShowing.Contains(BarItems.Controls) ? BarItems.Controls
+        : _pageOpen ? BarItems.Lit(_page, ItemsShowing, _states.Recording is not null) : null;
 
     /// <summary>
     /// Whether <paramref name="physical"/> is on the island or on an icon whose press opens a page: the panel stays as it
