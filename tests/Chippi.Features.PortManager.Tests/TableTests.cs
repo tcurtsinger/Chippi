@@ -144,7 +144,7 @@ public sealed class TableTests
         Assert.Equal(Environment.ProcessId, all.Single(e => e.Protocol == PortProtocol.Udp && e.LocalPort == udpPort && !e.IsIPv6).Pid);
 
         var scanner = new PortScanner(system);
-        var row = scanner.Scan(e => e.LocalPort == port).Single();
+        var row = scanner.Scan(e => e.Protocol == PortProtocol.Tcp && e.LocalPort == port && !e.IsIPv6).Single(); // a UDP or IPv6 endpoint can share the number
         // This process is the current one, so the rule that protects Chippi protects it.
         Assert.Equal((HolderKind.Chippi, PortVerb.None, 1), (row.Holder.Kind, row.Verb, row.Holder.PortCount));
         using var self = Process.GetCurrentProcess();

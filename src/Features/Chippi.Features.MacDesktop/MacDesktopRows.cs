@@ -42,6 +42,9 @@ public sealed class MacDesktopRows : UserControl
     private readonly FrameworkElement _surfaces, _barRows, _tileRows, _dockRows;
     private readonly ToggleButton _folders = Switch("Open folders in Finder");
     private readonly FrameworkElement? _foldersRow;
+    private readonly ToggleButton _preview = Switch("Preview pane"), _modes = Switch("Modes");
+    private readonly ShortcutSetting? _spotlightKeys;
+    private readonly FrameworkElement? _spotlightRows;
     private string _itemsKey = "", _tilesKey = "";
     private bool _updating, _shownAsOn;
 
@@ -100,7 +103,26 @@ public sealed class MacDesktopRows : UserControl
                 SettingsLayout.Card(SettingsLayout.Row("Add folder", _addFolder)),
             },
         };
-        Content = new StackPanel
+        if (module.Spotlight is { } spotlight)
+        {
+            _spotlightKeys = new ShortcutSetting("Search", spotlight.Edit);
+            _spotlightRows = new StackPanel
+            {
+                Children =
+                {
+                    SettingsLayout.Section("Spotlight"),
+                    SettingsLayout.Card(
+                        SettingsLayout.Row("Shortcut", _spotlightKeys),
+                        SettingsLayout.Row("Preview pane", _preview),
+                        SettingsLayout.Row("Modes", _modes)),
+                },
+            };
+            _preview.Checked += (_, _) => SetSpotlight(spotlight.Preview, true);
+            _preview.Unchecked += (_, _) => SetSpotlight(spotlight.Preview, false);
+            _modes.Checked += (_, _) => SetSpotlight(spotlight.Modes, true);
+            _modes.Unchecked += (_, _) => SetSpotlight(spotlight.Modes, false);
+        }
+        var content = new StackPanel
         {
             Children =
             {
@@ -112,6 +134,9 @@ public sealed class MacDesktopRows : UserControl
                 _dockRows,
             },
         };
+        if (_spotlightRows is not null)
+            content.Children.Add(_spotlightRows);
+        Content = content;
 
         _style.SelectionChanged += (_, _) => Save(s => s with { Style = _style.SelectedIndex == 1 ? DesktopStyle.MacStyle : DesktopStyle.Windows });
         Hook(_menuBar, on => s => s with { MenuBar = on });
@@ -136,6 +161,8 @@ public sealed class MacDesktopRows : UserControl
             module.Changed += Refresh;
             if (module.FinderFolders is { } folders)
                 folders.Changed += Refresh;
+            if (module.Spotlight is { } spotlight)
+                spotlight.Changed += Refresh;
             Refresh();
         };
         Unloaded += (_, _) =>
@@ -143,6 +170,8 @@ public sealed class MacDesktopRows : UserControl
             module.Changed -= Refresh;
             if (module.FinderFolders is { } folders)
                 folders.Changed -= Refresh;
+            if (module.Spotlight is { } spotlight)
+                spotlight.Changed -= Refresh;
         };
         Refresh();
     }
@@ -194,6 +223,18 @@ public sealed class MacDesktopRows : UserControl
         Refresh();
     }
 
+    private void SetSpotlight(ShellSwitch setting, bool on)
+    {
+        if (_updating)
+            return;
+        if (setting.Set(on) is { } failed)
+        {
+            _error.Text = failed;
+            _error.Visibility = Visibility.Visible;
+        }
+        Refresh();
+    }
+
     private void Refresh()
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(Refresh); return; }
@@ -230,6 +271,14 @@ public sealed class MacDesktopRows : UserControl
             Dim(_barRows, s.IsMac && s.MenuBar);
             Dim(_tileRows, s.IsMac && s.MenuBar);
             Dim(_dockRows, s.IsMac && s.Dock);
+            if (_module.Spotlight is { } spotlight && _spotlightRows is not null && _spotlightKeys is not null)
+            {
+                _spotlightRows.Visibility = spotlight.Shown ? Visibility.Visible : Visibility.Collapsed;
+                _spotlightKeys.Show(spotlight.Keys, spotlight.Error);
+                Set(_preview, spotlight.Preview.On);
+                Set(_modes, spotlight.Modes.On);
+                Dim(_spotlightRows, s.IsMac);
+            }
             if (_module.Error is { } error)
             {
                 _error.Text = error;

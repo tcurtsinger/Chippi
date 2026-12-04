@@ -8,6 +8,7 @@ using System.IO;
 using System.Windows.Media;
 using Chippi.Core.Diagnostics;
 using Chippi.Features.CommandBar.Search;
+using Chippi.UI.Controls;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Dwm;
@@ -228,6 +229,59 @@ public sealed class WindowsPc : IPc
 
     public void Open(string target) => Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose();
 
+    private ShellThumbnails? _thumbnails;
+
+    public Task<ImageSource?> ThumbnailAsync(string path, int pixels, CancellationToken ct)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return Task.FromResult<ImageSource?>(null);
+        var thumbnails = LazyInitializer.EnsureInitialized(ref _thumbnails, () => new ShellThumbnails("Spotlight previews"));
+        return Task.Run(async () =>
+        {
+            var facts = FileFacts.Read(path);
+            return facts is null ? null : await thumbnails.GetAsync(path, facts.Modified, facts.Size, pixels, ct);
+        }, ct);
+    }
+
+    public string? AppFile(StartApp app)
+    {
+        if (app.IsStore)
+            return null;
+        string parsing = app.ParsingName;
+        if (Path.IsPathFullyQualified(parsing))
+            return File.Exists(parsing) ? parsing : null;
+        // "{6D809377-…}\Microsoft VS Code\Code.exe": a known folder's id, then the path inside it.
+        if (parsing.StartsWith('{') && parsing.IndexOf('}') is > 0 and var close && Guid.TryParse(parsing[..(close + 1)], out var folder)
+            && KnownFolder(folder) is { } root)
+        {
+            string path = Path.Combine(root, parsing[(close + 1)..].TrimStart(Path.DirectorySeparatorChar));
+            return File.Exists(path) ? path : null;
+        }
+        return null;
+    }
+
+    public void RunAsAdmin(StartApp app)
+    {
+        if (app.IsStore)
+            throw new NotSupportedException("Run as admin unavailable");
+        string target = AppFile(app) ?? @"shell:AppsFolder\" + app.ParsingName;
+        Process.Start(new ProcessStartInfo(target) { UseShellExecute = true, Verb = "runas" })?.Dispose();
+    }
+
+    public void Reveal(string path) =>
+        Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"/select,\"{path}\"") { UseShellExecute = false })?.Dispose();
+
+    private static string? KnownFolder(Guid id)
+    {
+        if (SHGetKnownFolderPath(id, 0, 0, out nint buffer) != 0)
+            return null;
+        try { return System.Runtime.InteropServices.Marshal.PtrToStringUni(buffer); }
+        finally { System.Runtime.InteropServices.Marshal.FreeCoTaskMem(buffer); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    private static extern int SHGetKnownFolderPath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPStruct)] Guid id, uint flags, nint token, out nint path);
+
     public void Switch(nint window)
     {
         var hwnd = (HWND)window;
@@ -243,6 +297,7 @@ public sealed class WindowsPc : IPc
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _stopping.Cancel();
         _startMenu.Dispose();
+        _thumbnails?.Dispose();
     }
 
     /// <summary>Never run a native Cancel on the caller's UI thread, or overlap it with native object disposal.</summary>

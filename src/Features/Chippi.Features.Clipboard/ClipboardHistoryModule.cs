@@ -100,8 +100,17 @@ public sealed class ClipboardHistoryModule : IFeatureModule
             .OrderByDescending(e => e.Recent)
             .Take(8)
             .Select(e => new ChippiCommand($"clipboard/{e.Id}", Format.Line(e), nameof(LucideIcons.Clipboard), () => PasteAsync(history, e))
-                { Kind = ChippiCommandKind.Paste, Detail = Copied(e.Recent, now) })];
+                { Kind = ChippiCommandKind.Paste, Detail = Copied(e.Recent, now), Preview = Preview(e) })];
     }
+
+    /// <summary>What Spotlight's preview pane shows: the copy's text, or its files' paths, at most 4,000 characters.</summary>
+    internal static string? Preview(HistoryEntry entry)
+    {
+        string? text = entry.Text ?? (entry.Files is { Count: > 0 } files ? string.Join(Environment.NewLine, files) : null);
+        return text is { Length: > PreviewLength } ? text[..PreviewLength] + "…" : text;
+    }
+
+    internal const int PreviewLength = 4000;
 
     /// <summary>"Copied today, 4:12 PM", "Copied yesterday", "Copied Oct 30".</summary>
     internal static string Copied(DateTimeOffset at, DateTimeOffset now)

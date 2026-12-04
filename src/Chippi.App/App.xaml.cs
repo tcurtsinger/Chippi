@@ -312,6 +312,16 @@ public partial class App : Application
         macDesktop.FinderFolders = folders;
         macDesktop.Changed += finder.ShellChanged;
         shell.Registry.Register(finder);
+        // Spotlight: Search opens as its own window while the macOS shell is on (Shared/spotlight-launchpad-brief.md).
+        commandBar.ShellOn = () => macDesktop is { IsRunning: true, Settings.IsMac: true };
+        var spotlight = new Chippi.Features.MacDesktop.ShellSpotlight(
+            () => commandBar.IsRunning, () => commandBar.Settings.Shortcut, () => commandBar.ShortcutError, commandBar.EditShortcut,
+            new Chippi.Features.MacDesktop.ShellSwitch("Preview pane", () => commandBar.IsRunning, () => commandBar.Settings.SpotlightPreview,
+                on => commandBar.SetSpotlightPreview(on) ? null : commandBar.SettingsError ?? "Save failed"),
+            new Chippi.Features.MacDesktop.ShellSwitch("Modes", () => commandBar.IsRunning, () => commandBar.Settings.SpotlightModes,
+                on => commandBar.SetSpotlightModes(on) ? null : commandBar.SettingsError ?? "Save failed"));
+        commandBar.Changed += spotlight.Raise;
+        macDesktop.Spotlight = spotlight;
 
 
         var windowLayouts = new Chippi.Features.WindowLayouts.WindowLayoutsModule(SnapDisplaySource.Connected);
@@ -364,6 +374,9 @@ public partial class App : Application
 
         // [WS3] Island: create the island host here.
         (_islandHost = new Island.IslandHost(shell)).Start();
+        // A copy pasted or a snippet inserted from Spotlight goes to the window that was in front when it opened.
+        var islandTarget = shell.Services.IslandPasteTarget;
+        shell.Services.IslandPasteTarget = () => commandBar.SpotlightTarget ?? islandTarget?.Invoke();
 
         // [WS2] Settings: create the settings controller and call shell.Commands.RegisterSettings(...).
         Settings.SettingsController.Compose(shell);

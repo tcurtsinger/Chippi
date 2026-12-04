@@ -56,6 +56,12 @@ public sealed record CommandBarSettings
     /// <summary>The shortcut; null once removed.</summary>
     public KeyShortcut? Shortcut { get; init; } = DefaultShortcut;
 
+    /// <summary>Spotlight's preview pane, beside the results (the macOS shell).</summary>
+    public bool SpotlightPreview { get; init; } = true;
+
+    /// <summary>Spotlight's modes: Ctrl+1 to Ctrl+4 and their chips.</summary>
+    public bool SpotlightModes { get; init; } = true;
+
     /// <summary>Recover structurally valid but incomplete settings without rewriting the saved file on load.</summary>
     internal CommandBarSettings Normalize() => this with
     {
