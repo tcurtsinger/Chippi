@@ -19,6 +19,16 @@ internal static class PowerActions
             throw new Win32Exception();
     }
 
+    /// <summary>Turns the displays off (a hot corner's Sleep display): posted, so a hung window never holds Chippi.</summary>
+    public static void SleepDisplays()
+    {
+        const nint Broadcast = 0xFFFF;
+        const uint SysCommand = 0x0112;
+        const nint MonitorPower = 0xF170, Off = 2;
+        if (!Native.PostMessage(Broadcast, SysCommand, MonitorPower, Off))
+            throw new Win32Exception();
+    }
+
     /// <summary>Never forced: apps with unsaved work still ask.</summary>
     public static void Power(Choice choice)
     {

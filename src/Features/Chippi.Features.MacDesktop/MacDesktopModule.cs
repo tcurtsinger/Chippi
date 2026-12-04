@@ -10,6 +10,7 @@ using Chippi.Core.Shortcuts;
 using Chippi.Features.MacDesktop.Dock;
 using Chippi.Features.MacDesktop.Launchpad;
 using Chippi.Features.MacDesktop.MenuBar;
+using Chippi.Features.MacDesktop.MissionControl;
 using Chippi.Features.MacDesktop.Shell;
 using Chippi.UI.Controls;
 using Microsoft.Extensions.Logging;
@@ -220,6 +221,7 @@ public sealed class MacDesktopModule : IFeatureModule
         // Only the real profile's Chippi switches the real radios and theme; dev profiles and tests get fakes.
         _shell.System = Chippi.Features.MacDesktop.ControlCenter.CcSystem.For(devProfile: !_canTakeTaskbar());
         _shell.EditControlCenter = () => context.OpenSettingsPage("module:" + Id);
+        _shell.MissionControl = () => ToggleMission();
         // A dev profile or a test never touches the real taskbar, not even to give it back.
         _takeover = _canTakeTaskbar() ? new TaskbarTakeover(_taskbars(), new TaskbarJournal(TaskbarJournal.DefaultPath)) : null;
         _events = new ShellEvents();
@@ -234,8 +236,14 @@ public sealed class MacDesktopModule : IFeatureModule
                 _ = ApplyAsync(Settings with { Style = DesktopStyle.Windows });
         });
         StartLaunchpad(context);
+        StartMission(context);
         context.Ui.AddCommands(() =>
         [
+            .. (Settings.IsMac ? new[] { new ChippiCommand(MissionCommand, "Mission Control", nameof(LucideIcons.LayoutPanelLeft), () =>
+            {
+                ToggleMission();
+                return Task.CompletedTask;
+            }) { Words = "windows expose overview spaces desktops all", Detail = "macOS shell" } } : []),
             .. (Settings.IsMac ? new[] { new ChippiCommand(LaunchpadCommand, "Launchpad", nameof(LucideIcons.LayoutGrid), () =>
             {
                 ToggleLaunchpad();
@@ -318,7 +326,7 @@ public sealed class MacDesktopModule : IFeatureModule
         }
         if (_menuBar is null && _dock is null)
             MenuFocus.CloseShared(); // the window their menus hold the keyboard with
-        SyncLaunchpad();
+        SyncShellParts();
         _context.Logger.LogInformation("macOS shell: {Style}, menu bar {MenuBar}, dock {Dock}, island {Island}", Settings.Style,
             _menuBar is not null, _dock is not null, IslandActive);
         Changed?.Invoke();
@@ -356,6 +364,7 @@ public sealed class MacDesktopModule : IFeatureModule
     {
         _menuBar?.RefreshDisplays();
         _dock?.RefreshDisplays();
+        _corners?.Apply(Settings);
         Changed?.Invoke();
     }
 
@@ -368,10 +377,10 @@ public sealed class MacDesktopModule : IFeatureModule
 
     private LaunchpadModel? _launchpad;
     private LaunchpadWindow? _launchpadWindow;
-    private IHotkey? _launchpadKey;
+    private ShellShortcut? _launchpadKey;
 
     /// <summary>Why Launchpad's shortcut isn't active ("Shortcut in use"), or null.</summary>
-    public string? LaunchpadShortcutError { get; private set; }
+    public string? LaunchpadShortcutError => _launchpadKey?.Error;
 
     /// <summary>Launchpad's apps, as the Start menu last listed them (tests).</summary>
     internal LaunchpadModel? Launchpad => _launchpad;
@@ -381,33 +390,27 @@ public sealed class MacDesktopModule : IFeatureModule
         var shell = _shell!;
         _launchpad = new LaunchpadModel(new WindowsLaunchpadPc(shell, () => _dock), () => Settings.LaunchpadOrder, SaveLaunchpadOrder);
         AppNames.CatalogRead += OnCatalog;
-        _launchpadKey = context.Shortcuts.Add(Id, "Launchpad", new(() => Settings.LaunchpadShortcut, ChangeLaunchpadShortcut, () => RemoveLaunchpadShortcut()) { Icon = nameof(LucideIcons.LayoutGrid) });
-        _launchpadHeld = null; // Apply registers the saved chord while the shell is on
+        _launchpadKey = new ShellShortcut(this, "Launchpad", s => s.LaunchpadShortcut, (s, keys) => s with { LaunchpadShortcut = keys }, ToggleLaunchpad);
+        _launchpadKey.Start(context, nameof(LucideIcons.LayoutGrid));
     }
 
-    /// <summary>The chord Launchpad holds now; null while the shell is off or none is set.</summary>
-    private KeyShortcut? _launchpadHeld;
-
     /// <summary>Whether Launchpad's chord is registered (tests).</summary>
-    internal KeyShortcut? LaunchpadHeld => _launchpadHeld;
+    internal KeyShortcut? LaunchpadHeld => _launchpadKey?.Held;
 
     /// <summary>
-    /// Launchpad belongs to the macOS shell: with it off the overlay closes and its chord is let go (still saved); with it
-    /// on again the saved chord is held again.
+    /// The shell's own overlays and shortcuts belong to it: with it off they close and their chords are let go (still
+    /// saved); with it on again the saved chords are held again. The hot corners follow the settings and displays.
     /// </summary>
-    private void SyncLaunchpad()
+    private void SyncShellParts()
     {
-        if (!Settings.IsMac || Settings.LaunchpadShortcut is not { } keys)
+        if (!Settings.IsMac)
         {
-            if (!Settings.IsMac)
-                _launchpadWindow?.Dismiss(giveBack: false);
-            if (_launchpadHeld is not null)
-                _launchpadKey?.Unregister();
-            _launchpadHeld = null;
-            return;
+            _launchpadWindow?.Dismiss(giveBack: false);
+            _missionWindow?.Dismiss(giveBack: false);
         }
-        if (!Equals(_launchpadHeld, keys))
-            _launchpadHeld = RegisterLaunchpad(keys) ? keys : null;
+        _launchpadKey?.Sync();
+        _missionKey?.Sync();
+        _corners?.Apply(Settings);
     }
 
     private void OnCatalog() => _dispatcher?.BeginInvoke(() => _launchpad?.SetApps(LaunchpadLayout.From(AppNames.Catalog.Apps)));
@@ -473,57 +476,85 @@ public sealed class MacDesktopModule : IFeatureModule
     /// <summary>Settings › Shortcuts with Launchpad's row open: it's recorded only there.</summary>
     public void EditLaunchpadShortcut() => _context?.EditShortcut("Launchpad");
 
-    private string? ChangeLaunchpadShortcut(KeyShortcut keys)
+    internal void RaiseChanged() => Changed?.Invoke();
+
+    // ----- Mission Control and hot corners -----
+
+    /// <summary>Mission Control's command (the bar's Desktop menu, a hot corner, Search, the Radial menu).</summary>
+    public const string MissionCommand = "mac-desktop/mission-control";
+
+    private MissionModel? _mission;
+    private MissionControlWindow? _missionWindow;
+    private ShellShortcut? _missionKey;
+    private HotCornerHost? _corners;
+
+    /// <summary>Why Mission Control's shortcut isn't active, or null.</summary>
+    public string? MissionShortcutError => _missionKey?.Error;
+
+    /// <summary>Whether Mission Control's chord is registered (tests).</summary>
+    internal KeyShortcut? MissionHeld => _missionKey?.Held;
+
+    private void StartMission(ModuleContext context)
     {
-        if (!keys.IsBindable)
-            return "Shortcut unavailable";
-        var previous = _launchpadHeld;
-        if (!RegisterLaunchpad(keys)) // also the editor's check that no one else holds it
-            return LaunchpadShortcutError;
-        try { _ = ApplyAsync(Settings with { LaunchpadShortcut = keys }); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
-        {
-            Log.Warn("Launchpad: saving the shortcut failed", ex);
-            if (previous is null || !RegisterLaunchpad(previous))
-                _launchpadKey?.Unregister();
-            _launchpadHeld = previous is not null && LaunchpadShortcutError is null ? previous : null;
-            LaunchpadShortcutError = "Save failed";
-            return LaunchpadShortcutError;
-        }
-        _launchpadHeld = keys;
-        SyncLaunchpad(); // let it go again while the shell is off: saved, not held
-        Changed?.Invoke();
-        return null;
+        _mission = new MissionModel(new WindowsMissionPc());
+        _missionKey = new ShellShortcut(this, "Mission Control", s => s.MissionShortcut, (s, keys) => s with { MissionShortcut = keys }, () => ToggleMission());
+        _missionKey.Start(context, nameof(LucideIcons.LayoutPanelLeft));
+        if (context.Input is { } hub && _dispatcher is { } ui)
+            _corners = new HotCornerHost(hub, ui, spot => RunCorner(spot.Action, spot.Monitor));
     }
 
-    private void RemoveLaunchpadShortcut()
+    /// <summary>Opens Mission Control on <paramref name="monitor"/>'s display (the pointer's when 0), or closes it when it shows.</summary>
+    public void ToggleMission(nint monitor = 0)
     {
-        try { _ = ApplyAsync(Settings with { LaunchpadShortcut = null }); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
-        {
-            Log.Warn("Launchpad: removing the shortcut failed", ex);
-            LaunchpadShortcutError = "Save failed";
-            Changed?.Invoke();
+        if (_mission is not { } model || _shell is null || !Settings.IsMac)
             return;
-        }
-        _launchpadKey?.Unregister();
-        _launchpadHeld = null;
-        LaunchpadShortcutError = null;
-        Changed?.Invoke();
+        _missionWindow ??= new MissionControlWindow(model, async (path, pixels) => await Chippi.UI.Controls.AppIcon.LoadFittedAsync(path, pixels));
+        _missionWindow.Toggle(monitor, Settings.MissionDesktops);
     }
 
-    private bool RegisterLaunchpad(KeyShortcut keys)
+    /// <summary>Settings › Shortcuts with Mission Control's row open.</summary>
+    public void EditMissionShortcut() => _context?.EditShortcut("Mission Control");
+
+    /// <summary>What a hot corner runs, on the UI thread.</summary>
+    internal void RunCorner(CornerAction action, nint monitor)
     {
-        try
+        if (!Settings.IsMac)
+            return;
+        switch (action)
         {
-            LaunchpadShortcutError = _launchpadKey?.Register(keys, ToggleLaunchpad) == true ? null : _launchpadKey?.Error ?? ShortcutService.InUse;
+            case CornerAction.MissionControl:
+                ToggleMission(monitor);
+                break;
+            case CornerAction.ShowDesktop:
+                ShellDesktop.Toggle();
+                break;
+            case CornerAction.Launchpad:
+                ToggleLaunchpad();
+                break;
+            case CornerAction.Spotlight:
+                _context?.SummonSearch("");
+                break;
+            case CornerAction.ControlCenter:
+                _menuBar?.ToggleControlCenterOn(monitor);
+                break;
+            case CornerAction.LockScreen:
+                PowerActions.Lock();
+                break;
+            case CornerAction.SleepDisplay:
+                PowerActions.SleepDisplays();
+                break;
         }
-        catch (Exception ex)
+    }
+
+    /// <summary>Saves the corners, the delay or Ctrl; "Save failed" when the file won't take them.</summary>
+    public string? SetCorners(Func<MacDesktopSettings, MacDesktopSettings> change)
+    {
+        try { _ = ApplyAsync(change(Settings)); return null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
-            Log.Warn("Launchpad: registering the shortcut failed", ex);
-            LaunchpadShortcutError = "Shortcut unavailable";
+            Log.Warn("Hot corners: saving failed", ex);
+            return "Save failed";
         }
-        return LaunchpadShortcutError is null;
     }
 
     public Task StopAsync(CancellationToken ct)
@@ -535,6 +566,14 @@ public sealed class MacDesktopModule : IFeatureModule
         _launchpadKey?.Dispose();
         _launchpadKey = null;
         _launchpad = null;
+        _missionWindow?.Dismiss(giveBack: false);
+        _missionWindow?.Close();
+        _missionWindow = null;
+        _missionKey?.Dispose();
+        _missionKey = null;
+        _mission = null;
+        _corners?.Dispose();
+        _corners = null;
         StopRepair();
         _menuBar?.Dispose();
         _menuBar = null;

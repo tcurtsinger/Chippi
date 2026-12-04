@@ -132,7 +132,7 @@ public sealed class LaunchpadTests
         finally { module.StopAsync(default).GetAwaiter().GetResult(); }
     });
 
-    private sealed class Registrar : Chippi.Core.Shortcuts.IHotkeyRegistrar
+    internal sealed class Registrar : Chippi.Core.Shortcuts.IHotkeyRegistrar
     {
         public HashSet<int> Held { get; } = [];
         public bool Register(int id, Chippi.Core.Shortcuts.KeyShortcut shortcut) => Held.Add(id) || true;
@@ -140,14 +140,14 @@ public sealed class LaunchpadTests
         public event Action<int>? Pressed { add { } remove { } }
     }
 
-    private sealed class MemorySettings : Chippi.Core.Modules.IModuleSettings
+    internal sealed class MemorySettings : Chippi.Core.Modules.IModuleSettings
     {
         public MacDesktopSettings Value { get; set; } = new();
         public T Get<T>() where T : class, new() => (T)(object)Value;
         public void Save<T>(T value) where T : class => Value = (MacDesktopSettings)(object)value;
     }
 
-    private sealed class Ui : Chippi.Core.Modules.IModuleUi
+    internal sealed class Ui : Chippi.Core.Modules.IModuleUi
     {
         public Chippi.Core.Modules.IIslandTile AddIslandTile(Chippi.Core.Modules.IslandTileSpec spec) => throw new NotSupportedException();
         public void SetSettingsPage(Func<string?, object> createView) { }

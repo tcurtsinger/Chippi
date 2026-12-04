@@ -88,6 +88,9 @@ public enum InputOrder
     Snippets = 60,
     AltTab = 70,
 
+    /// <summary>The macOS shell's hot corners: it only watches the pointer, after everything that keeps it.</summary>
+    HotCorners = 75,
+
     /// <summary>Settings recording a shortcut: it sees what every filter above passed.</summary>
     Recorder = 80,
 }

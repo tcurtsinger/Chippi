@@ -162,6 +162,10 @@ internal sealed class SettingsController
                                 macRows.ShowAsOnForShot();
                                 await Idle();
                                 Render(_window, System.IO.Path.Combine(directory, $"r6-mac-desktop-on-{name}-{accent}.png"));
+                                // The page's end: Launchpad, Mission Control and the hot corners.
+                                Descendants<System.Windows.Controls.ScrollViewer>(_window).FirstOrDefault(v => v.ScrollableHeight > 0)?.ScrollToEnd();
+                                await Idle();
+                                Render(_window, System.IO.Path.Combine(directory, $"r6-mac-desktop-end-{name}-{accent}.png"));
                                 _window.Height = height;
                             }
                             if (page.Id == "module:text-snippets")
