@@ -142,6 +142,44 @@ public sealed class DockPart2Tests
     }
 
     [Fact]
+    public async Task A_stack_dismissed_while_its_folder_is_read_never_opens()
+    {
+        var request = new StackRequest();
+        var read = new TaskCompletionSource<int>();
+        int shown = 0, ended = 0;
+        var opening = request.RunAsync(() => read.Task, _ => { shown++; return true; }, () => ended++);
+        Assert.True(request.Pending);
+        request.Dismiss(); // Esc, another app, a press elsewhere
+        Assert.False(request.Pending);
+        read.SetResult(12); // the slow folder answers late
+        Assert.False(await opening);
+        Assert.Equal(0, shown);
+        Assert.Equal(1, ended); // the keyboard held for it is let go
+
+        var again = new TaskCompletionSource<int>();
+        var second = request.RunAsync(() => again.Task, _ => { shown++; return true; });
+        again.SetResult(12);
+        Assert.True(await second);
+        Assert.Equal(1, shown);
+    }
+
+    [Fact]
+    public async Task A_newer_stack_replaces_one_still_reading()
+    {
+        var request = new StackRequest();
+        var slow = new TaskCompletionSource<string>();
+        var fast = new TaskCompletionSource<string>();
+        var shown = new List<string>();
+        var first = request.RunAsync(() => slow.Task, s => { shown.Add(s); return true; });
+        var second = request.RunAsync(() => fast.Task, s => { shown.Add(s); return true; });
+        fast.SetResult("Shots");
+        slow.SetResult("Downloads");
+        Assert.False(await first);
+        Assert.True(await second);
+        Assert.Equal(["Shots"], shown);
+    }
+
+    [Fact]
     public void Only_folders_dropped_on_the_right_side_become_stacks()
     {
         IReadOnlyList<DockStack> stacks = [new(@"C:\Downloads")];

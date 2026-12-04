@@ -1141,9 +1141,10 @@ internal sealed class DockWindow : Window
     private string? _stackKey, _stackClosedKey;
     private DateTime _stackClosedAt;
 
-    /// <summary>Opens the tile's stack over it, or closes it when it's the one open (a press on its tile closes it first).</summary>
-    private int _stackOpens;
+    private readonly StackRequest _request = new();
+    private DispatcherTimer? _pendingWatch;
 
+    /// <summary>Opens the tile's stack over it, or closes it when it's the one open (a press on its tile closes it first).</summary>
     internal async void OpenStack(DockTile tile)
     {
         if (tile.Stack is not { } stack)
@@ -1157,13 +1158,26 @@ internal sealed class DockWindow : Window
             return;
         ClosePreview();
         HideLabel();
-        // The folder is read off the UI thread (a large Downloads or a slow share); a stack dismissed or replaced meanwhile
-        // drops the read.
-        int open = ++_stackOpens;
         _stackKey = tile.Key;
-        var entries = await Task.Run(() => DockStacks.Read(stack.Folder, stack.Sort));
-        if (open != _stackOpens || _stackKey != tile.Key || !IsVisible || PresentationSource.FromVisual(tile) is null)
-            return;
+        // The folder is read off the UI thread (a large Downloads or a slow share). Meanwhile the keyboard is held as for a
+        // menu, so Esc or another app coming forward drops the read, and so does a press anywhere off the dock.
+        var holder = new object();
+        MenuFocus.Shared.Hold(holder, Native.Cursor(), () => Dispatcher.BeginInvoke(DismissPending));
+        WatchPending();
+        await _request.RunAsync(
+            () => Task.Run(() => DockStacks.Read(stack.Folder, stack.Sort)),
+            entries => IsVisible && PresentationSource.FromVisual(tile) is not null && ShowStack(tile, stack, entries),
+            ended: () =>
+            {
+                StopPendingWatch();
+                MenuFocus.Shared.Release(holder); // nothing once the open stack holds the keyboard itself
+                if (_stack is null && _stackKey == tile.Key)
+                    _stackKey = null;
+            });
+    }
+
+    private bool ShowStack(DockTile tile, DockStack stack, IReadOnlyList<DockStacks.Entry> entries)
+    {
         var card = new StackCard(stack, entries, PreviewPalette.For(ThemeManager.IsLight), Controller.OpenFolderLabel,
             (entry, pixels) => Controller.Pictures.Cached(entry.Path, entry.Modified, entry.Size, pixels), _scale);
         double grown = _dock.Settings.Magnify ? Math.Max(0, _dock.Settings.MagnifiedSize - (DockLayout.Shelf - DockLayout.Padding)) : 0;
@@ -1188,11 +1202,43 @@ internal sealed class DockWindow : Window
         _stack = window;
         _stackKey = tile.Key;
         window.Show();
+        return true;
     }
+
+    private void DismissPending()
+    {
+        if (!_request.Pending)
+            return;
+        _request.Dismiss();
+        _stackKey = null;
+    }
+
+    /// <summary>While a stack's folder is read, a press off the dock dismisses it, as a press off the open stack would.</summary>
+    private void WatchPending()
+    {
+        bool before = Pressing();
+        _pendingWatch?.Stop();
+        _pendingWatch = new DispatcherTimer(TimeSpan.FromMilliseconds(40), DispatcherPriority.Input, (_, _) =>
+        {
+            bool now = Pressing();
+            if (now && !before && !_root.IsMouseOver)
+                DismissPending();
+            before = now;
+        }, Dispatcher);
+        _pendingWatch.Start();
+    }
+
+    private void StopPendingWatch()
+    {
+        _pendingWatch?.Stop();
+        _pendingWatch = null;
+    }
+
+    private static bool Pressing() => (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0;
 
     private void CloseStack()
     {
-        _stackOpens++; // a read still under way is dropped
+        _request.Dismiss(); // a read still under way is dropped
         var open = _stack;
         _stack = null;
         _stackKey = null;
