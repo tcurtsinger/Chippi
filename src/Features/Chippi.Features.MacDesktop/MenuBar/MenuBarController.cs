@@ -260,6 +260,7 @@ internal sealed class MenuBarController : IDisposable
     [
         new BarMenuItem("About this PC") { Run = () => Open("ms-settings:about") },
         new BarMenuItem("Chippi settings") { Run = () => Shell.Context.OpenSettings(null) },
+        new BarMenuItem("Force Quit…") { Hint = Shell.ForceQuitKeys(), Run = Shell.ForceQuit },
         new BarMenuItem("Task Manager") { Hint = "Ctrl+Shift+Esc", Run = () => _ = Shell.PressAsync("Ctrl+Shift+Esc") },
         BarMenuItem.Separator,
         new BarMenuItem("Lock screen") { Hint = "Win+L", Run = PowerActions.Lock },
