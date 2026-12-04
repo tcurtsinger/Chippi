@@ -20,6 +20,9 @@ public static class DockLayout
     /// icons), and while the icons are magnified only before the first icon or after the last, as drawn, so a press that
     /// just missed a grown icon doesn't hide every window.
     /// </summary>
+    /// <summary>How far past each end of the shelf a press still counts as the dock's end while the icons are magnified.</summary>
+    public const double EndReach = 24;
+
     public static bool ShowsDesktop(double along, double firstIcon, double lastIcon, bool magnified) =>
         !magnified || along < firstIcon || along > lastIcon;
 

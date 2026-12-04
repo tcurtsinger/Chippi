@@ -316,8 +316,11 @@ internal sealed class DockWindow : Window
     private void SizeBand()
     {
         double reach = (DockLayout.Reserved + DockLayout.Overhang(_dock.Settings.MagnifiedSize) + 4) * _fit;
-        _band.Width = Horizontal ? _shelf.ActualWidth * _fit : reach;
-        _band.Height = Horizontal ? reach : _shelf.ActualHeight * _fit;
+        // Past each end too: the shelf grows as the icons do, so its ends move away under a pointer going for them; this
+        // keeps them a steady target for Show desktop.
+        double ends = 2 * DockLayout.EndReach * _fit;
+        _band.Width = Horizontal ? _shelf.ActualWidth * _fit + ends : reach;
+        _band.Height = Horizontal ? reach : _shelf.ActualHeight * _fit + ends;
     }
 
     /// <summary>Puts the window along the dock's edge of the main display and reserves its strip while it's always shown.</summary>

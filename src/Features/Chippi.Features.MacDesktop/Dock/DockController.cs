@@ -336,7 +336,11 @@ internal sealed class DockController : IDisposable
             object? shell = type is null ? null : Activator.CreateInstance(type);
             if (shell is null)
                 throw new InvalidOperationException("No Shell.Application");
-            try { type!.InvokeMember("ToggleDesktop", System.Reflection.BindingFlags.InvokeMethod, null, shell, null); }
+            try
+            {
+                type!.InvokeMember("ToggleDesktop", System.Reflection.BindingFlags.InvokeMethod, null, shell, null);
+                Log.Info("macOS shell: show desktop toggled");
+            }
             finally { Marshal.ReleaseComObject(shell); }
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or System.Reflection.TargetInvocationException or MissingMethodException)
