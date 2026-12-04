@@ -112,6 +112,14 @@ public sealed class AdminHelper(IAdminSessionFactory factory, ILogger logger, Ti
     public Task<AdminPortResult> StopServiceAsync(string serviceName, AdminEndpoint endpoint, CancellationToken ct = default) =>
         RunPortAsync(AdminPortVerb.Stop, Messages.StopService, endpoint, serviceName, ct);
 
+    public Task<AdminPortResult> EndAppAsync(AdminApp app, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        var request = new AdminRequest(Guid.NewGuid(), Messages.EndApp, Pid: app.Pid, StartTime: app.StartTime, ImagePath: app.ImagePath);
+        if (!Messages.RequestAllowed(request)) throw new ArgumentException("Invalid process.", nameof(app));
+        return RunAsync(AdminPortVerb.End, request, $"app {app.Pid}", ct);
+    }
+
     /// <summary>
     /// Ends the open port session (Done), if there is one: the flow that asked has finished or was cancelled. Safe to call at any time;
     /// it waits for an action in flight, which is bounded by the reply ceiling.
@@ -143,12 +151,18 @@ public sealed class AdminHelper(IAdminSessionFactory factory, ILogger logger, Ti
     /// (Close, then End; Close, then Force end), and ends with Done when that passes or the flow calls <see cref="EndSessionAsync"/>.
     /// Cancel before the prompt answers skips it; once sent, the helper finishes the request even if the caller stops waiting.
     /// </summary>
-    private async Task<AdminPortResult> RunPortAsync(AdminPortVerb verb, string name, AdminEndpoint endpoint, string? service, CancellationToken ct)
+    private Task<AdminPortResult> RunPortAsync(AdminPortVerb verb, string name, AdminEndpoint endpoint, string? service, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         var request = new AdminRequest(Guid.NewGuid(), name, Protocol: endpoint.Protocol.ToString(), LocalAddress: endpoint.LocalAddress,
             LocalPort: endpoint.LocalPort, Pid: endpoint.Pid, StartTime: endpoint.StartTime, ServiceName: service);
         if (!Messages.RequestAllowed(request)) throw new ArgumentException("Invalid endpoint.", nameof(endpoint));
+        return RunAsync(verb, request, $"port {endpoint.LocalPort}", ct);
+    }
+
+    /// <summary>One port action or EndApp, in the shared short session.</summary>
+    private async Task<AdminPortResult> RunAsync(AdminPortVerb verb, AdminRequest request, string what, CancellationToken ct)
+    {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -174,7 +188,7 @@ public sealed class AdminHelper(IAdminSessionFactory factory, ILogger logger, Ti
                     || (reply.State != "Progress" && !Messages.PortStateAllowed(reply.State)))
                     throw new InvalidDataException("Invalid helper result.");
             } while (reply.State == "Progress");
-            logger.LogInformation("Admin {Verb} port {Port}: {State}", name, endpoint.LocalPort, reply.State);
+            logger.LogInformation("Admin {Verb} {What}: {State}", request.Verb, what, reply.State);
             session.LastUsed = _time.GetTimestamp();
             ArmIdleTimer();
             var state = reply.State switch

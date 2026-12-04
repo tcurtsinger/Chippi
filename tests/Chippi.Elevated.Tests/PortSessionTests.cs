@@ -308,7 +308,7 @@ public sealed class PortSessionTests
         public int Opens;
         public Task<IAdminConnection> OpenAsync(CancellationToken ct) { Opens++; return Task.FromException<IAdminConnection>(error); }
     }
-    private sealed class Factory(Func<int, AdminRequest, AdminReply> reply) : IAdminSessionFactory, IAsyncDisposable
+    internal sealed class Factory(Func<int, AdminRequest, AdminReply> reply) : IAdminSessionFactory, IAsyncDisposable
     {
         public int Opens;
         public List<AdminRequest> Seen { get; } = [];

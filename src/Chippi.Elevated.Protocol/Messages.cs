@@ -12,10 +12,11 @@ namespace Chippi.Elevated.Protocol;
 /// literal, which also fixes the family), LocalPort, Pid and StartTime (the process's creation time as a FILETIME). StopService adds ServiceName.
 /// Uninstall carries View (64 or 32, the registry view) and KeyName (the HKLM Uninstall key's name) and nothing else; its reply carries ExitCode, KeyGone and RecordId.
 /// DeleteLeftovers carries RecordId and Items (at most 200); its reply carries one Result per item, in order. DropRecord carries RecordId only.
+/// EndApp (Force Quit) carries Pid, StartTime and ImagePath, the process the owner confirmed, and nothing else; it answers with the port verbs' states.
 /// </remarks>
 public sealed record AdminRequest(Guid Id, string Verb, string? PackageId = null, string? ExpectedVersion = null, bool IncludeUnknown = false,
     string? Protocol = null, string? LocalAddress = null, int? LocalPort = null, int? Pid = null, long? StartTime = null, string? ServiceName = null,
-    string? Category = null, int? View = null, string? KeyName = null, Guid? RecordId = null, LeftoverItem[]? Items = null);
+    string? Category = null, int? View = null, string? KeyName = null, Guid? RecordId = null, LeftoverItem[]? Items = null, string? ImagePath = null);
 /// <summary>
 /// One leftover the scan found. Kind is File, Folder or RegistryKey; Path is an absolute local path, or for a key the path under HKLM (starting with Software) in
 /// the named View (64 or 32). Class is the one it was shown in (Safe or CheckFirst) and Ticked says the owner chose it after the review.
@@ -51,6 +52,17 @@ public static class Messages
     public const string PortDone = "Done", PortGone = "Gone", PortChanged = "Changed", PortKept = "Kept", PortFailed = "Failed";
     public static bool IsPortVerb(string? verb) => verb is CloseProcess or EndProcess or StopService;
     public static bool PortStateAllowed(string? state) => state is PortDone or PortGone or PortChanged or PortKept or PortFailed;
+
+    /// <summary>
+    /// Force Quit's one admin verb: TerminateProcess on one process, named by PID, start time (FILETIME) and full image path. The helper reads
+    /// the process again and refuses one that no longer matches all three, or that is protected (docs/phase-7/admin-helper.md, EndApp).
+    /// </summary>
+    public const string EndApp = "EndApp";
+    public static bool IsAppVerb(string? verb) => verb == EndApp;
+    /// <summary>A full local Win32 path ("C:\…pp.exe"): a drive, no control characters, no forward slashes, no "..", at most 1,024 characters.</summary>
+    public static bool ImagePathAllowed(string? path) => path is { Length: > 3 and <= 1024 } && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] == '\\'
+        && path.All(c => !char.IsControl(c) && c is not ('/' or '"' or '<' or '>' or '|' or '?' or '*')) && path.IndexOf(':', 2) < 0
+        && !path.Split('\\').Any(part => part is ".." or "." or "");
 
     public const string MeasureCategory = "MeasureCategory", CleanCategory = "CleanCategory";
     /// <summary>The closed list of Cleaner categories. The helper maps each name to folders fixed in its own code; no path ever crosses the pipe.</summary>
@@ -104,8 +116,10 @@ public static class Messages
         && r.LocalPort is > 0 and <= 65535 && r.Pid is >= 0 && r.StartTime is > 0;
     private static bool NoEndpoint(AdminRequest r) => r.Protocol is null && r.LocalAddress is null && r.LocalPort is null && r.Pid is null && r.StartTime is null && r.ServiceName is null && r.Category is null && NoUninstall(r);
 
-    public static bool RequestAllowed(AdminRequest r) => r.Id != Guid.Empty && r.Verb switch
+    public static bool RequestAllowed(AdminRequest r) => r.Id != Guid.Empty && (r.ImagePath is null || r.Verb == EndApp) && r.Verb switch
     {
+        EndApp => r.Pid is > 4 && r.StartTime is > 0 && ImagePathAllowed(r.ImagePath) && r.PackageId is null && r.ExpectedVersion is null && !r.IncludeUnknown
+            && r.Protocol is null && r.LocalAddress is null && r.LocalPort is null && r.ServiceName is null && r.Category is null && NoUninstall(r),
         "UpdatePackage" => PackageIdAllowed(r.PackageId) && VersionAllowed(r.ExpectedVersion) && NoEndpoint(r),
         "Done" => r.PackageId is null && r.ExpectedVersion is null && !r.IncludeUnknown && NoEndpoint(r),
         MeasureCategory or CleanCategory => CategoryAllowed(r.Category) && r.PackageId is null && r.ExpectedVersion is null && !r.IncludeUnknown
