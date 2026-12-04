@@ -21,6 +21,7 @@ Expect ((Get-Service ChippiFixtureSvc).Status -eq 'Stopped') 'verify: the fixtur
 # Force Quit
 Expect ($null -eq (Get-Process -Id $fixture.forceQuit.adminPid -ErrorAction SilentlyContinue)) 'verify: the elevated Force Quit fixture is still running'
 Expect (@(Get-Process -Name fixture-quit-hung -ErrorAction SilentlyContinue).Count -eq 0) 'verify: the hung Force Quit fixture is still running'
+Expect ($null -ne $probe -and $null -ne $probe.forceQuit.endAdmin -and $probe.forceQuit.endAdmin.gone -eq $true -and $null -eq $probe.forceQuit.endAdmin.status) 'verify: Force Quit did not end the elevated fixture itself (no endAdmin, or not gone)'
 
 # Cleaner
 $c=$fixture.cleaner

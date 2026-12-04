@@ -195,7 +195,10 @@ static class ToolsCheck
                 quit["endAdmin"] = new { status = model.Status, gone, ms };
                 Expect(gone && model.Status is null, "forceQuit: the elevated fixture wasn't ended through EndApp: " + model.Status);
             }
+            else Failures.Add("forceQuit: the elevated fixture was gone before Force Quit could end it");
         }
+        // A pass needs Force Quit's own end of the elevated fixture, not only the refusal.
+        Expect(quit.ContainsKey("endAdmin"), "forceQuit: no endAdmin result");
         await helper.EndSessionAsync();
         quit["helperLaunches"] = launches() - before;
         Expect(launches() - before == 1, "forceQuit: expected one helper session for the refusal and the end");
