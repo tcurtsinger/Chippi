@@ -149,6 +149,13 @@ public sealed class ScreenTests
             Settle(view);
             Save(Desktop(view), Path.Combine(output, $"finder-quicklook-card-{theme}.png"));
             view.Overlay(null);
+            // A search as you type: the field, its scope bar and the results.
+            model.SetView(ViewMode.List);
+            view.SearchField.Text = "Trip photos";
+            WpfTestThread.Wait(model.SearchAsync("Trip photos"));
+            model.Click(1, false, false);
+            Settle(view);
+            Save(Desktop(view), Path.Combine(output, $"finder-search-{theme}.png"));
         });
     }
 

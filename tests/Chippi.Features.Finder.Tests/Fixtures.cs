@@ -55,7 +55,36 @@ internal static class Fixture
             Now = () => Now,
             Clipboard = clipboard,
             Cut = clipboard is null ? null : new CutBoard(clipboard),
+            Search = new FakeSearch(listing),
         };
+    }
+
+    /// <summary>
+    /// Windows Search over the fixture folders: a folder search finds names in that folder's listing, This PC in
+    /// Downloads and Documents. A held search waits for <see cref="Release"/>.
+    /// </summary>
+    public sealed class FakeSearch(Func<string, IReadOnlyList<FinderItem>> listing) : IFinderSearch
+    {
+        private TaskCompletionSource? _hold;
+
+        public List<(string Text, string? Folder)> Asked { get; } = [];
+
+        public string? Error { get; set; }
+
+        public void Hold() => _hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Release() => _hold?.TrySetResult();
+
+        public async Task<SearchResult> SearchAsync(string text, string? folder, CancellationToken cancel)
+        {
+            Asked.Add((text, folder));
+            if (_hold is { } hold)
+                await hold.Task.WaitAsync(cancel);
+            if (Error is { } error)
+                return new SearchResult([], error);
+            var places = folder is null ? new[] { Downloads, Documents } : new[] { folder };
+            return new SearchResult([.. places.SelectMany(listing).Where(i => i.Name.Contains(text, StringComparison.OrdinalIgnoreCase)).Take(WindowsSearch.Most)]);
+        }
     }
 
     public sealed class Places : IPlaces
