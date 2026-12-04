@@ -37,6 +37,22 @@ function TopWindow([string]$name, [int]$processId) {
     }
     $null
 }
+# Explorer's own windows and where each one is (Shell.Application): Windows 11 titles them "<place> - File Explorer", with
+# tabs, so a title says little. Each entry is the location's name and its file:// URL ('' for a shell place).
+function ExplorerPlaces {
+    $found = @()
+    foreach ($window in @((New-Object -ComObject Shell.Application).Windows())) {
+        try {
+            if ([IO.Path]::GetFileName([string]$window.FullName) -ne 'explorer.exe') { continue }
+            $found += [pscustomobject]@{ Name = [string]$window.LocationName; Url = [string]$window.LocationURL }
+        } catch { }
+    }
+    $found
+}
+function ExplorerAt([string]$folder) {
+    $url = ([Uri]$folder).AbsoluteUri.TrimEnd('/')
+    @(ExplorerPlaces | Where-Object { $_.Url.TrimEnd('/') -eq $url }).Count -gt 0
+}
 function Seed([bool]$on) {
     New-Item -ItemType Directory -Force -Path (Split-Path $settingsFile) | Out-Null
     # The macOS shell is on (it hides this guest's taskbar, which only a Sandbox may), with Finder installed.
@@ -75,18 +91,19 @@ try {
     Check 'folder-opens-in-finder' (WaitFor { $null -ne (TopWindow 'Alpha' $chippi.Id) } 15)
     $answer.timingsMs.openToFinderWindow = $watch.ElapsedMilliseconds
     Shot 'finder'
-    $explorerAlpha = Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Alpha' }
-    Check 'no-explorer-window-for-it' ($null -eq $explorerAlpha)
+    Note "explorer places: $((ExplorerPlaces | ForEach-Object { "$($_.Name)|$($_.Url)" }) -join '; ')"
+    Check 'no-explorer-window-for-it' (-not (ExplorerAt $fixture))
 
     # 3. A special shell folder isn't a directory: it stays Explorer's.
     Start-Process -FilePath 'shell:RecycleBinFolder'
-    Check 'recycle-bin-opens-in-explorer' (WaitFor { $null -ne (TopWindow 'Recycle Bin' 0) } 15)
+    # The Recycle Bin has no file:// location: Explorer reports it by name, with an empty URL.
+    Check 'recycle-bin-opens-in-explorer' (WaitFor { @(ExplorerPlaces | Where-Object { $_.Name -eq 'Recycle Bin' -and $_.Url -eq '' }).Count -gt 0 } 15)
     Shot 'recycle-bin'
 
     # 4. "Show in folder" from another app: recorded only.
     Start-Process -FilePath explorer.exe -ArgumentList "/select,`"$fixture\note.txt`""
     Start-Sleep -Seconds 3
-    $answer.showInFolder = if (TopWindow 'Alpha' 0) { 'a window named Alpha' } else { 'none found' }
+    $answer.showInFolder = if (ExplorerAt $fixture) { 'Explorer' } elseif (TopWindow 'Alpha' $chippi.Id) { 'Finder' } else { 'none found' }
 
     # 5. Chippi killed while holding them: the verb stays until the next start, which (switch off) puts them back.
     Stop-Process -Id $chippi.Id -Force
