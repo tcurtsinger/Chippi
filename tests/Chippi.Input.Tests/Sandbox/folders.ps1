@@ -101,9 +101,13 @@ try {
     Shot 'recycle-bin'
 
     # 4. "Show in folder" from another app: recorded only.
-    Start-Process -FilePath explorer.exe -ArgumentList "/select,`"$fixture\note.txt`""
+    # A folder of its own, so the Finder window step 2 left open on Alpha can't be taken for this one's.
+    $selectFolder = 'C:\folders-fixture\Beta'
+    New-Item -ItemType Directory -Force -Path $selectFolder | Out-Null
+    Set-Content -LiteralPath (Join-Path $selectFolder 'pick.txt') -Value 'Show in folder fixture' -Encoding ASCII
+    Start-Process -FilePath explorer.exe -ArgumentList "/select,`"$selectFolder\pick.txt`""
     Start-Sleep -Seconds 3
-    $answer.showInFolder = if (ExplorerAt $fixture) { 'Explorer' } elseif (TopWindow 'Alpha' $chippi.Id) { 'Finder' } else { 'none found' }
+    $answer.showInFolder = if (ExplorerAt $selectFolder) { 'Explorer' } elseif (TopWindow 'Beta' $chippi.Id) { 'Finder' } else { 'none found' }
 
     # 5. Chippi killed while holding them: the verb stays until the next start, which (switch off) puts them back.
     Stop-Process -Id $chippi.Id -Force
