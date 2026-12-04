@@ -249,8 +249,93 @@ internal sealed class DockTile : Grid
     private void ShowFrame()
     {
         var frame = Size > DockLayout.Icon + 0.5 ? _large ?? _rest : _rest ?? _large;
+        if (frame is not null)
+            frame = StyledFrame(frame);
         if (frame is not null && _image.Source != frame)
             _image.Source = frame;
+    }
+
+    // ----- Icon style -----
+
+    private DockIconStyle _style = DockIconStyle.Default;
+    private Color _tint;
+    private Border? _plate;
+    private readonly Dictionary<BitmapSource, BitmapSource> _styled = [];
+
+    /// <summary>The style the icon is drawn in, set from Settings (and again when the tint or theme changes).</summary>
+    public void SetStyle(DockIconStyle style, Color tint, bool light)
+    {
+        if (IsDivider)
+            return;
+        bool changed = style != _style || (style == DockIconStyle.Tinted && tint != _tint);
+        _style = style;
+        _tint = tint;
+        if (changed)
+            _styled.Clear();
+        PaintPlate(light);
+        // On a plate the icon sits inside it, its edge showing round it.
+        double fill = style == DockIconStyle.Default ? 1 : IconStyles.OnPlate;
+        _image.Width = _image.Height = DockLayout.Icon * fill;
+        _image.HorizontalAlignment = HorizontalAlignment.Center;
+        _image.VerticalAlignment = VerticalAlignment.Center;
+        ShowFrame();
+    }
+
+    /// <summary>The style's plate behind the icon: none, dark, or glass (Clear and Tinted).</summary>
+    private void PaintPlate(bool light)
+    {
+        if (_style == DockIconStyle.Default || (_icon is null && _rest is null))
+        {
+            if (_plate is not null)
+                _plate.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (_plate is null)
+        {
+            _plate = new Border { Width = DockLayout.Icon, Height = DockLayout.Icon, CornerRadius = new CornerRadius(DockLayout.Icon * 0.225), BorderThickness = new Thickness(1), IsHitTestVisible = false };
+            _art.Children.Insert(0, _plate);
+        }
+        _plate.Visibility = Visibility.Visible;
+        if (_style == DockIconStyle.Dark)
+        {
+            _plate.Background = PlateDark;
+            _plate.BorderBrush = PlateDarkEdge;
+        }
+        else
+        {
+            _plate.Background = light ? GlassLight : GlassDark;
+            _plate.BorderBrush = light ? GlassLightEdge : GlassDarkEdge;
+        }
+    }
+
+    private static readonly Brush PlateDark = Frozen(new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x23)));
+    private static readonly Brush PlateDarkEdge = Frozen(new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)));
+    private static readonly Brush GlassDark = Frozen(new SolidColorBrush(Color.FromArgb(0x29, 0xFF, 0xFF, 0xFF)));
+    private static readonly Brush GlassDarkEdge = Frozen(new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)));
+    private static readonly Brush GlassLight = Frozen(new SolidColorBrush(Color.FromArgb(0x8C, 0xFF, 0xFF, 0xFF)));
+    private static readonly Brush GlassLightEdge = Frozen(new SolidColorBrush(Color.FromArgb(0x1A, 0x00, 0x00, 0x00)));
+
+    /// <summary>A frame in the tile's style: the same frame for Default and Dark, a styled copy (made once) for Clear and Tinted.</summary>
+    private BitmapSource StyledFrame(BitmapSource frame)
+    {
+        if (!IconStyles.ChangesPixels(_style))
+            return frame;
+        if (!_styled.TryGetValue(frame, out var styled))
+            _styled[frame] = styled = Styled(frame, _style, _tint);
+        return styled;
+    }
+
+    /// <summary>A frozen copy of <paramref name="frame"/> in <paramref name="style"/>.</summary>
+    internal static BitmapSource Styled(BitmapSource frame, DockIconStyle style, Color tint)
+    {
+        var source = frame.Format == PixelFormats.Pbgra32 ? frame : new FormatConvertedBitmap(frame, PixelFormats.Pbgra32, null, 0);
+        int width = source.PixelWidth, height = source.PixelHeight;
+        var pixels = new byte[width * height * 4];
+        source.CopyPixels(pixels, width * 4, 0);
+        IconStyles.Apply(pixels, style, tint);
+        var styled = BitmapSource.Create(width, height, frame.DpiX, frame.DpiY, PixelFormats.Pbgra32, null, pixels, width * 4);
+        styled.Freeze();
+        return styled;
     }
 
     private void ShowMonogram()

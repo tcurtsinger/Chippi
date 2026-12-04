@@ -230,12 +230,24 @@ internal sealed class DockWindow : Window
         if (_status.Effect is DropShadowEffect statusShadow)
             statusShadow.Opacity = light ? 0.14 : 0.28;
         var dot = Frozen(light ? Color.FromRgb(0x3A, 0x3A, 0x3A) : Color.FromRgb(0xE6, 0xE6, 0xE6));
+        var settings = _dock.Settings;
+        var tint = TintOf(settings);
         foreach (var tile in _tiles)
         {
             tile.Dot.Fill = dot;
             tile.SetLine(_shelf.BorderBrush);
+            tile.SetStyle(settings.IconStyle, tint, light);
         }
     }
+
+    /// <summary>Tinted's color: the one picked in Settings, else the app's accent.</summary>
+    internal static Color TintOf(MacDesktopSettings settings) =>
+        IconStyles.ParseTint(settings.Tint)
+        ?? (Application.Current?.TryFindResource("AccentBrush") as SolidColorBrush)?.Color
+        ?? DefaultTint;
+
+    /// <summary>The accent's dark-theme blue, for a dock with no app around it (tests, shots).</summary>
+    internal static readonly Color DefaultTint = Color.FromRgb(0x4C, 0xC2, 0xFF);
 
     private static SolidColorBrush Frozen(Color color)
     {
