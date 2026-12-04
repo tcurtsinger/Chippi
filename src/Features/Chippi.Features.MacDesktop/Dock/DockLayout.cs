@@ -45,6 +45,20 @@ public static class DockLayout
         public void Cancel() => Held = false;
     }
 
+    /// <summary>
+    /// Whether a release at <paramref name="at"/> is still on the dock: within the shelf (<paramref name="shelf"/>, as
+    /// drawn) on both axes, its ends reaching <see cref="EndReach"/> further along it and a few DIPs across. A release
+    /// dragged off into another app, even level with the dock's end, isn't.
+    /// </summary>
+    public static bool OnDock(System.Windows.Point at, System.Windows.Rect shelf, MacDesktop.DockEdge edge)
+    {
+        const double across = 8;
+        var area = edge == MacDesktop.DockEdge.Bottom
+            ? new System.Windows.Rect(shelf.Left - EndReach, shelf.Top - across, shelf.Width + 2 * EndReach, shelf.Height + 2 * across)
+            : new System.Windows.Rect(shelf.Left - across, shelf.Top - EndReach, shelf.Width + 2 * across, shelf.Height + 2 * EndReach);
+        return area.Contains(at);
+    }
+
     /// <summary>How far past each end of the shelf a press still counts as the dock's end while the icons are magnified.</summary>
     public const double EndReach = 24;
 

@@ -241,6 +241,23 @@ public sealed class DockPart2Tests
         Assert.False(press.Held);
     }
 
+    [Fact]
+    public void A_release_dragged_off_the_dock_is_off_it_on_every_edge()
+    {
+        // A left dock's shelf: 64 wide, 400 tall, from y 300.
+        var left = new Rect(8, 300, 64, 400);
+        Assert.True(DockLayout.OnDock(new Point(40, 290), left, DockEdge.Left)); // its top end, a little past the shelf
+        Assert.False(DockLayout.OnDock(new Point(600, 290), left, DockEdge.Left)); // dragged level into another app
+        Assert.False(DockLayout.OnDock(new Point(40, 250), left, DockEdge.Left)); // well past the end
+        var right = new Rect(1848, 300, 64, 400);
+        Assert.False(DockLayout.OnDock(new Point(1200, 290), right, DockEdge.Right));
+        // A bottom dock's shelf: dragged up off it at the end's x.
+        var bottom = new Rect(800, 1000, 360, 64);
+        Assert.True(DockLayout.OnDock(new Point(790, 1030), bottom, DockEdge.Bottom));
+        Assert.False(DockLayout.OnDock(new Point(790, 700), bottom, DockEdge.Bottom));
+        Assert.False(DockLayout.OnDock(new Point(400, 1030), bottom, DockEdge.Bottom));
+    }
+
     // ----- Minimized windows -----
 
     [Theory]
