@@ -26,8 +26,11 @@ internal sealed class WindowsLaunchpadPc(MacShell shell, Func<DockController?> d
     {
         if (app.IsStore)
             throw new NotSupportedException("Store apps don't run as admin");
-        string target = CanReveal(app) && app.Target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? app.Target : AppsFolder + app.Key;
-        Process.Start(new ProcessStartInfo(target) { UseShellExecute = true, Verb = "runas" })?.Dispose();
+        var (file, arguments) = LaunchpadLayout.Elevation(app);
+        if (file.StartsWith(AppsFolder, StringComparison.OrdinalIgnoreCase) || File.Exists(file))
+            Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = true, Verb = "runas" })?.Dispose();
+        else
+            throw new FileNotFoundException("Program not found", file);
     }
 
     public bool CanReveal(LaunchpadApp app) => app.Target.Length > 0 && Path.IsPathFullyQualified(app.Target) && File.Exists(app.Target);

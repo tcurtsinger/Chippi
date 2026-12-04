@@ -79,6 +79,80 @@ public sealed class LaunchpadTests
         Assert.Equal(["Paint", "Foo"], apps.Select(a => a.Name));
     }
 
+    [Fact]
+    public async Task Icons_are_read_through_the_start_menu_entry_not_the_bare_id()
+    {
+        var asked = new List<string>();
+        var app = new LaunchpadApp("Terminal", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App");
+        await MacDesktopModule.LaunchpadIcon(app, 144, (path, _) => { asked.Add(path); return Task.FromResult<BitmapSource?>(null); });
+        Assert.Equal([@"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"], asked);
+    }
+
+    [Fact]
+    public void Run_as_admin_keeps_each_entry_s_own_arguments_when_two_share_a_program()
+    {
+        const string proxy = @"C:\Program Files\Google\Chrome\Application\chrome_proxy.exe";
+        var apps = LaunchpadLayout.From([
+            new CatalogApp("Gmail", "Chrome._crx_gmail", proxy, "--profile-directory=Default --app-id=gmail"),
+            new CatalogApp("YouTube", "Chrome._crx_youtube", proxy, "--profile-directory=Default --app-id=youtube"),
+            new CatalogApp("Settings", "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", ""),
+        ]);
+        Assert.Equal((proxy, "--profile-directory=Default --app-id=gmail"), LaunchpadLayout.Elevation(apps[0]));
+        Assert.Equal((proxy, "--profile-directory=Default --app-id=youtube"), LaunchpadLayout.Elevation(apps[1]));
+        Assert.Equal((@"shell:AppsFolder\" + apps[2].Key, ""), LaunchpadLayout.Elevation(apps[2]));
+    }
+
+    [Fact]
+    public void The_shortcut_is_held_only_while_the_macos_shell_is_on() => IconStyleTests.OnSta(() =>
+    {
+        var keys = new Chippi.Core.Shortcuts.KeyShortcut(Chippi.Core.Shortcuts.ShortcutModifiers.Control | Chippi.Core.Shortcuts.ShortcutModifiers.Alt, 0x4C);
+        var registrar = new Registrar();
+        var settings = new MemorySettings { Value = new MacDesktopSettings { Style = DesktopStyle.Windows, MenuBar = false, Dock = false, LaunchpadShortcut = keys } };
+        var module = new MacDesktopModule(canTakeTaskbar: () => false);
+        module.StartAsync(new Chippi.Core.Modules.ModuleContext(MacDesktopModule.Id, settings, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+            new Chippi.Core.Island.IslandActivityHub().CreatePublisher(MacDesktopModule.Id), new Ui())
+        { Shortcuts = new Chippi.Core.Shortcuts.ShortcutService(registrar) }, default).GetAwaiter().GetResult();
+        try
+        {
+            Assert.Null(module.LaunchpadHeld);
+            Assert.Empty(registrar.Held);
+
+            module.ApplyAsync(settings.Value with { Style = DesktopStyle.MacStyle }).GetAwaiter().GetResult();
+            Assert.Equal(keys, module.LaunchpadHeld);
+            Assert.Single(registrar.Held);
+
+            module.ApplyAsync(settings.Value with { Style = DesktopStyle.Windows }).GetAwaiter().GetResult();
+            Assert.Null(module.LaunchpadHeld);
+            Assert.Empty(registrar.Held);
+            Assert.Equal(keys, settings.Value.LaunchpadShortcut); // still saved
+
+            module.ApplyAsync(settings.Value with { Style = DesktopStyle.MacStyle }).GetAwaiter().GetResult();
+            Assert.Equal(keys, module.LaunchpadHeld);
+        }
+        finally { module.StopAsync(default).GetAwaiter().GetResult(); }
+    });
+
+    private sealed class Registrar : Chippi.Core.Shortcuts.IHotkeyRegistrar
+    {
+        public HashSet<int> Held { get; } = [];
+        public bool Register(int id, Chippi.Core.Shortcuts.KeyShortcut shortcut) => Held.Add(id) || true;
+        public void Unregister(int id) => Held.Remove(id);
+        public event Action<int>? Pressed { add { } remove { } }
+    }
+
+    private sealed class MemorySettings : Chippi.Core.Modules.IModuleSettings
+    {
+        public MacDesktopSettings Value { get; set; } = new();
+        public T Get<T>() where T : class, new() => (T)(object)Value;
+        public void Save<T>(T value) where T : class => Value = (MacDesktopSettings)(object)value;
+    }
+
+    private sealed class Ui : Chippi.Core.Modules.IModuleUi
+    {
+        public Chippi.Core.Modules.IIslandTile AddIslandTile(Chippi.Core.Modules.IslandTileSpec spec) => throw new NotSupportedException();
+        public void SetSettingsPage(Func<string?, object> createView) { }
+    }
+
     // ----- The model -----
 
     [Fact]

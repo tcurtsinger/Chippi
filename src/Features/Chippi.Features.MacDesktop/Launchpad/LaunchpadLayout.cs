@@ -7,7 +7,7 @@ using Chippi.Features.MacDesktop.Shell;
 namespace Chippi.Features.MacDesktop.Launchpad;
 
 /// <summary>One of Launchpad's apps: its name, the Start menu id that opens it (<c>shell:AppsFolder\…</c>), and its program.</summary>
-public sealed record LaunchpadApp(string Name, string Key, string Target = "")
+public sealed record LaunchpadApp(string Name, string Key, string Target = "", string Arguments = "")
 {
     /// <summary>A Store (packaged) app: it never runs as admin.</summary>
     public bool IsStore => Key.Contains('!', StringComparison.Ordinal);
@@ -30,7 +30,7 @@ public static class LaunchpadLayout
                 && !(a.Target.Length > 0 && Path.GetFileName(a.Target).StartsWith("unins", StringComparison.OrdinalIgnoreCase))
                 && !a.Name.StartsWith("Uninstall ", StringComparison.OrdinalIgnoreCase))
             .DistinctBy(a => a.AppId, StringComparer.OrdinalIgnoreCase)
-            .Select(a => new LaunchpadApp(a.Name, a.AppId, a.Target)),
+            .Select(a => new LaunchpadApp(a.Name, a.AppId, a.Target, a.Arguments)),
     ];
 
     /// <summary>
@@ -53,6 +53,20 @@ public static class LaunchpadLayout
         ordered.AddRange(az.Where(a => placed.Add(a.Key)));
         return ordered;
     }
+
+    private const string AppsFolder = @"shell:AppsFolder\";
+
+    /// <summary>What Windows' icon reader is asked for: the app's Start menu entry, never its bare id.</summary>
+    public static string IconPath(LaunchpadApp app) => AppsFolder + app.Key;
+
+    /// <summary>
+    /// What Run as admin starts with <c>runas</c>: the shortcut's own program and arguments (two entries can share one
+    /// program, as a browser's web apps do), or the Start menu entry itself when it has no program file.
+    /// </summary>
+    public static (string File, string Arguments) Elevation(LaunchpadApp app) =>
+        app.Target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && Path.IsPathFullyQualified(app.Target)
+            ? (app.Target, app.Arguments)
+            : (AppsFolder + app.Key, "");
 
     public static int Pages(int count) => Math.Max(1, (count + PerPage - 1) / PerPage);
 

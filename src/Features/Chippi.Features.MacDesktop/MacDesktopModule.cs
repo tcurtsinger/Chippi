@@ -233,11 +233,11 @@ public sealed class MacDesktopModule : IFeatureModule
         StartLaunchpad(context);
         context.Ui.AddCommands(() =>
         [
-            new ChippiCommand(LaunchpadCommand, "Launchpad", nameof(LucideIcons.LayoutGrid), () =>
+            .. (Settings.IsMac ? new[] { new ChippiCommand(LaunchpadCommand, "Launchpad", nameof(LucideIcons.LayoutGrid), () =>
             {
                 ToggleLaunchpad();
                 return Task.CompletedTask;
-            }) { Words = "apps all applications grid launcher", Detail = "macOS shell" },
+            }) { Words = "apps all applications grid launcher", Detail = "macOS shell" } } : []),
             new ChippiCommand("mac-desktop/toggle", Settings.IsMac ? "Windows desktop" : "macOS shell", nameof(LucideIcons.PanelBottom),
                 () => ApplyAsync(Settings with { Style = Settings.IsMac ? DesktopStyle.Windows : DesktopStyle.MacStyle }))
             { Words = "mac macos shell dock menu bar island taskbar desktop style" },
@@ -315,6 +315,7 @@ public sealed class MacDesktopModule : IFeatureModule
         }
         if (_menuBar is null && _dock is null)
             MenuFocus.CloseShared(); // the window their menus hold the keyboard with
+        SyncLaunchpad();
         _context.Logger.LogInformation("macOS shell: {Style}, menu bar {MenuBar}, dock {Dock}, island {Island}", Settings.Style,
             _menuBar is not null, _dock is not null, IslandActive);
         Changed?.Invoke();
@@ -378,8 +379,32 @@ public sealed class MacDesktopModule : IFeatureModule
         _launchpad = new LaunchpadModel(new WindowsLaunchpadPc(shell, () => _dock), () => Settings.LaunchpadOrder, SaveLaunchpadOrder);
         AppNames.CatalogRead += OnCatalog;
         _launchpadKey = context.Shortcuts.Add(Id, "Launchpad", new(() => Settings.LaunchpadShortcut, ChangeLaunchpadShortcut, () => RemoveLaunchpadShortcut()) { Icon = nameof(LucideIcons.LayoutGrid) });
-        if (Settings.LaunchpadShortcut is { } keys)
-            RegisterLaunchpad(keys);
+        _launchpadHeld = null; // Apply registers the saved chord while the shell is on
+    }
+
+    /// <summary>The chord Launchpad holds now; null while the shell is off or none is set.</summary>
+    private KeyShortcut? _launchpadHeld;
+
+    /// <summary>Whether Launchpad's chord is registered (tests).</summary>
+    internal KeyShortcut? LaunchpadHeld => _launchpadHeld;
+
+    /// <summary>
+    /// Launchpad belongs to the macOS shell: with it off the overlay closes and its chord is let go (still saved); with it
+    /// on again the saved chord is held again.
+    /// </summary>
+    private void SyncLaunchpad()
+    {
+        if (!Settings.IsMac || Settings.LaunchpadShortcut is not { } keys)
+        {
+            if (!Settings.IsMac)
+                _launchpadWindow?.Dismiss(giveBack: false);
+            if (_launchpadHeld is not null)
+                _launchpadKey?.Unregister();
+            _launchpadHeld = null;
+            return;
+        }
+        if (!Equals(_launchpadHeld, keys))
+            _launchpadHeld = RegisterLaunchpad(keys) ? keys : null;
     }
 
     private void OnCatalog() => _dispatcher?.BeginInvoke(() => _launchpad?.SetApps(LaunchpadLayout.From(AppNames.Catalog.Apps)));
@@ -401,7 +426,7 @@ public sealed class MacDesktopModule : IFeatureModule
     /// <summary>Opens Launchpad, or closes it when it shows (the shortcut or the tile again).</summary>
     public void ToggleLaunchpad()
     {
-        if (_launchpad is not { } model || _shell is null)
+        if (_launchpad is not { } model || _shell is null || !Settings.IsMac)
             return;
         WarmLaunchpad();
         _launchpadWindow ??= new LaunchpadWindow(model, (app, pixels) => LaunchpadIcon(app, pixels));
@@ -425,8 +450,9 @@ public sealed class MacDesktopModule : IFeatureModule
             _ = LaunchpadIcon(app, pixels);
     }
 
-    private static async Task<System.Windows.Media.ImageSource?> LaunchpadIcon(LaunchpadApp app, int pixels) =>
-        await Chippi.UI.Controls.AppIcon.LoadFittedAsync(app.Key, Math.Clamp(pixels, 16, 256));
+    /// <summary>An app's icon through its Start menu entry (<see cref="LaunchpadLayout.IconPath"/>); <paramref name="load"/> stands in for Windows' reader in tests.</summary>
+    internal static async Task<System.Windows.Media.ImageSource?> LaunchpadIcon(LaunchpadApp app, int pixels, Func<string, int, Task<System.Windows.Media.Imaging.BitmapSource?>>? load = null) =>
+        await (load ?? Chippi.UI.Controls.AppIcon.LoadFittedAsync)(LaunchpadLayout.IconPath(app), Math.Clamp(pixels, 16, 256));
 
     /// <summary>Settings › macOS shell › Launchpad › Layout › Reset: A to Z again.</summary>
     public string? ResetLaunchpad() => SaveLaunchpadOrder(null);
@@ -448,17 +474,21 @@ public sealed class MacDesktopModule : IFeatureModule
     {
         if (!keys.IsBindable)
             return "Shortcut unavailable";
-        if (!RegisterLaunchpad(keys))
+        var previous = _launchpadHeld;
+        if (!RegisterLaunchpad(keys)) // also the editor's check that no one else holds it
             return LaunchpadShortcutError;
-        var previous = Settings.LaunchpadShortcut;
         try { _ = ApplyAsync(Settings with { LaunchpadShortcut = keys }); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
             Log.Warn("Launchpad: saving the shortcut failed", ex);
             if (previous is null || !RegisterLaunchpad(previous))
                 _launchpadKey?.Unregister();
-            return LaunchpadShortcutError = "Save failed";
+            _launchpadHeld = previous is not null && LaunchpadShortcutError is null ? previous : null;
+            LaunchpadShortcutError = "Save failed";
+            return LaunchpadShortcutError;
         }
+        _launchpadHeld = keys;
+        SyncLaunchpad(); // let it go again while the shell is off: saved, not held
         Changed?.Invoke();
         return null;
     }
@@ -474,6 +504,7 @@ public sealed class MacDesktopModule : IFeatureModule
             return;
         }
         _launchpadKey?.Unregister();
+        _launchpadHeld = null;
         LaunchpadShortcutError = null;
         Changed?.Invoke();
     }
