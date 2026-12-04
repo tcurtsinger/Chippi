@@ -12,6 +12,9 @@ namespace Chippi.Features.CommandBar.Search;
 /// typed, then by kind (Chippi, apps, windows, Settings, files, clipboard, emoji); the web row always last. Hidden results
 /// and the kinds switched off never show.
 /// </summary>
+/// <summary>One heading of Spotlight's results and its rows.</summary>
+public sealed record ResultGroup(string Title, IReadOnlyList<Result> Rows);
+
 internal sealed class CommandSearch(
     IPc pc,
     Func<IReadOnlyList<ChippiCommand>> commands,
@@ -40,9 +43,77 @@ internal sealed class CommandSearch(
         text = text.Trim();
         if (text.Length == 0)
             return MostUsed(windows);
+        var (first, matches, web) = Rank(text, windows, files, null);
+        var rows = first.Take(web is not null ? Rows - 1 : Rows).ToList();
+        rows.AddRange(matches.Take((web is not null ? Rows - 1 : Rows) - rows.Count));
+        if (web is not null)
+            rows.Add(web);
+        return Live(rows);
+    }
+
+    /// <summary>
+    /// Spotlight's results (docs: Shared/spotlight-launchpad-brief.md): the same ranking as <see cref="Find"/>, under small
+    /// headings, <see cref="Rows"/> at most in each. The best is the Top hit (a value or an answer first); the other
+    /// headings follow in the order their best row ranks; the web row is last. <paramref name="only"/> is a mode's kinds
+    /// (no Top hit and no web row then); Apps lists every match, for its grid.
+    /// </summary>
+    public IReadOnlyList<ResultGroup> Groups(string text, IReadOnlyList<OpenWindow> windows, IReadOnlyList<FoundFile> files, IReadOnlySet<ResultSwitch>? only = null)
+    {
+        text = text.Trim();
+        bool apps = only is { Count: 1 } && only.Contains(ResultSwitch.Apps);
+        if (text.Length == 0)
+            return apps ? AllApps() : Empty(windows, only);
+        var (first, matches, web) = Rank(text, windows, files, only);
+        var groups = new List<ResultGroup>();
+        if (apps)
+        {
+            if (matches.Count > 0)
+                groups.Add(new ResultGroup("Applications", Live([.. matches])));
+            return groups;
+        }
+        var top = only is null ? (first.Count > 0 ? first.Take(Rows).ToList() : matches.Take(1).ToList()) : [];
+        if (top.Count > 0)
+            groups.Add(new ResultGroup("Top hit", Live(top)));
+        var rest = only is null ? first.Skip(top.Count).Concat(matches) : first.Concat(matches);
+        foreach (var group in rest.Where(r => !top.Contains(r)).GroupBy(r => Heading(r.Kind)))
+            groups.Add(new ResultGroup(group.Key, Live([.. group.Take(Rows)])));
+        if (web is not null)
+            groups.Add(new ResultGroup("Web", Live([web])));
+        return groups;
+    }
+
+    /// <summary>A kind's heading in Spotlight.</summary>
+    internal static string Heading(ResultKind kind) => kind switch
+    {
+        ResultKind.App => "Apps",
+        ResultKind.Window => "Windows",
+        ResultKind.Settings => "Settings",
+        ResultKind.File => "Files",
+        ResultKind.Clipboard => "Clipboard",
+        ResultKind.Emoji => "Emoji",
+        ResultKind.Answer => "Math",
+        ResultKind.Web => "Web",
+        _ => "Chippi",
+    };
+
+    /// <summary>Every app, A to Z: the Apps mode with nothing typed.</summary>
+    private IReadOnlyList<ResultGroup> AllApps()
+    {
         var now = settings();
         var hidden = now.Hidden.Select(h => h.Key).ToHashSet(StringComparer.Ordinal);
-        bool On(ResultSwitch kind) => !now.Off.Contains(kind);
+        if (now.Off.Contains(ResultSwitch.Apps))
+            return [];
+        var apps = Apps().Select(a => a.Result).Where(r => !hidden.Contains(r.Key))
+            .OrderBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase).DistinctBy(r => r.Key).ToList();
+        return apps.Count == 0 ? [] : [new ResultGroup("Applications", Live(apps))];
+    }
+
+    /// <summary>Values and answers, the ranked matches (no duplicates) and the web row, for the text.</summary>
+    private (List<Result> First, List<Result> Matches, Result? Web) Rank(string text, IReadOnlyList<OpenWindow> windows, IReadOnlyList<FoundFile> files, IReadOnlySet<ResultSwitch>? only)
+    {
+        var now = settings();
+        var hidden = now.Hidden.Select(h => h.Key).ToHashSet(StringComparer.Ordinal);
+        bool On(ResultSwitch kind) => !now.Off.Contains(kind) && (only is null || only.Contains(kind));
         string query = text.ToLowerInvariant();
         string[] words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
@@ -70,7 +141,7 @@ internal sealed class CommandSearch(
             }
         }
         if (On(ResultSwitch.Math) && Calculator.Solve(text) is { } answer)
-            first.Add(new Result("answer", ResultKind.Answer, answer.Name, answer.Detail, () => copy(answer.Copy)) { Icon = "Equal" });
+            first.Add(new Result("answer", ResultKind.Answer, answer.Name, answer.Detail, () => copy(answer.Copy)) { Icon = "Equal", Preview = answer.Name });
 
         if (On(ResultSwitch.Chippi))
             foreach (var command in commands())
@@ -99,11 +170,9 @@ internal sealed class CommandSearch(
                 Add(result, Tier(new Candidate(result), query, words) is 0 ? 0 : 1); // Windows Search matched it already
             }
 
-        bool web = On(ResultSwitch.Web);
-        var rows = first.Take(web ? Rows - 1 : Rows).ToList();
         // Files, copies and emoji are the long tail: after Chippi, apps, windows and Settings, even when their names start
         // with the text (Travis's live check, 2026-11-02: seven chrome… files hid Chrome and its windows).
-        rows.AddRange(matches
+        var ordered = matches
             .OrderByDescending(m => m.Picks)
             .ThenBy(m => m.Result.Kind >= ResultKind.File ? 1 : 0)
             .ThenBy(m => m.Tier)
@@ -111,18 +180,34 @@ internal sealed class CommandSearch(
             .ThenBy(m => m.Result.Name, StringComparer.CurrentCultureIgnoreCase)
             .Select(m => m.Result)
             .DistinctBy(r => r.Key)
-            .Take((web ? Rows - 1 : Rows) - rows.Count));
-        if (web)
-            rows.Add(Web(text, now.WebSearch));
-        return Live(rows);
+            .ToList();
+        return (first, ordered, On(ResultSwitch.Web) ? Web(text, now.WebSearch) : null);
     }
 
     /// <summary>The empty field: your most used, then Chippi's pages to fill the rows.</summary>
     public IReadOnlyList<Result> MostUsed(IReadOnlyList<OpenWindow> windows)
     {
+        var (used, pages) = Usual(windows, null);
+        return Live([.. used, .. pages]);
+    }
+
+    /// <summary>Spotlight's empty field: Most used, then Chippi's pages, each under its heading.</summary>
+    private IReadOnlyList<ResultGroup> Empty(IReadOnlyList<OpenWindow> windows, IReadOnlySet<ResultSwitch>? only)
+    {
+        var (used, pages) = Usual(windows, only);
+        var groups = new List<ResultGroup>();
+        if (used.Count > 0)
+            groups.Add(new ResultGroup("Most used", Live(used)));
+        if (pages.Count > 0)
+            groups.Add(new ResultGroup("Chippi", Live(pages)));
+        return groups;
+    }
+
+    private (List<Result> Used, List<Result> Pages) Usual(IReadOnlyList<OpenWindow> windows, IReadOnlySet<ResultSwitch>? only)
+    {
         var now = settings();
         var hidden = now.Hidden.Select(h => h.Key).ToHashSet(StringComparer.Ordinal);
-        bool Shows(Result r) => !now.Off.Contains(r.Switch) && !hidden.Contains(r.Key);
+        bool Shows(Result r) => !now.Off.Contains(r.Switch) && (only is null || only.Contains(r.Switch)) && !hidden.Contains(r.Key);
         var chippi = commands().Select(From).Where(r => r.Kind == ResultKind.Chippi).ToList();
         var known = new Dictionary<string, Result>(StringComparer.Ordinal);
         foreach (var result in chippi
@@ -130,23 +215,24 @@ internal sealed class CommandSearch(
             .Concat(windows.Select(Window))
             .Concat(Fixed.Value.Select(c => c.Result)))
             known.TryAdd(result.Key, result);
-        var rows = new List<Result>();
+        var used = new List<Result>();
         foreach (var key in uses.MostUsed())
         {
-            if (rows.Count == Rows)
+            if (used.Count == Rows)
                 break;
             var result = known.GetValueOrDefault(key) ?? FileFromKey(key);
             if (result is not null && Shows(result))
-                rows.Add(result);
+                used.Add(result);
         }
+        var pages = new List<Result>();
         foreach (var page in chippi.Where(r => r.Opens))
         {
-            if (rows.Count == Rows)
+            if (used.Count + pages.Count == Rows)
                 break;
-            if (Shows(page) && !rows.Exists(r => r.Key == page.Key))
-                rows.Add(page);
+            if (Shows(page) && !used.Exists(r => r.Key == page.Key))
+                pages.Add(page);
         }
-        return Live(rows);
+        return (used, pages);
     }
 
     /// <summary>Each row's Run as called: the pick counts for the letters typed.</summary>
@@ -220,6 +306,7 @@ internal sealed class CommandSearch(
         VerbText = command.Verb,
         NeedsAdmin = command.NeedsAdmin,
         IconPath = command.IconPath,
+        Preview = command.Preview,
     };
 
     private Result Window(OpenWindow window) =>

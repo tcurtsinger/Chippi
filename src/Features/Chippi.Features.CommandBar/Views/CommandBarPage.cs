@@ -375,7 +375,7 @@ internal sealed class CommandBarPage : UserControl
         }
     }
 
-    private static string Failure(Result result, Exception ex) => ex switch
+    internal static string Failure(Result result, Exception ex) => ex switch
     {
         Chippi.Core.Actions.ActionFailure when result.Key.StartsWith("chippi:window-layouts/", StringComparison.Ordinal) => "Snap failed",
         FileNotFoundException => "File not found",
