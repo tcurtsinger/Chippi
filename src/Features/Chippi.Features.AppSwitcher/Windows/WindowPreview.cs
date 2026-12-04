@@ -9,7 +9,7 @@ namespace Chippi.Features.AppSwitcher.Windows;
 /// A live DWM preview of one window, drawn by Windows into the overlay (architecture §6: it draws in a WPF
 /// <c>AllowsTransparency</c> window too). Nothing is captured or kept: the pixels are the window's own, and they go
 /// when this is disposed or the window closes. It draws above WPF content in its rectangle and can't be clipped to
-/// rounded corners, so the overlay insets it. A minimized window has none: the overlay shows its icon.
+/// rounded corners, so the overlay insets it. A minimized window keeps the last frame from before it minimized.
 /// </summary>
 public sealed partial class WindowPreview : IDisposable
 {
@@ -30,7 +30,7 @@ public sealed partial class WindowPreview : IDisposable
         _thumbnail != 0 && DwmQueryThumbnailSourceSize(_thumbnail, out var size) >= 0 ? (size.X, size.Y) : (0, 0);
 
     /// <summary>Draws the preview into the overlay's client rectangle, in physical pixels.</summary>
-    public bool Place(int left, int top, int right, int bottom, bool visible = true)
+    public bool Place(int left, int top, int right, int bottom, bool visible = true, byte opacity = 255)
     {
         if (_thumbnail == 0)
             return false;
@@ -38,7 +38,7 @@ public sealed partial class WindowPreview : IDisposable
         {
             Flags = RectDestination | Visible | SourceClientAreaOnly | Opacity,
             Destination = new Rect { Left = left, Top = top, Right = right, Bottom = bottom },
-            Opacity = 255,
+            Opacity = opacity,
             Visible = visible ? 1 : 0,
             SourceClientAreaOnly = 0,
         };

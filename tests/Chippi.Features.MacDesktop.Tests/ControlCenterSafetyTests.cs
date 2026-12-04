@@ -156,6 +156,9 @@ public sealed class CcOpeningTests
     [Fact]
     public async Task A_read_behind_a_dismissed_open_changes_nothing()
     {
+        // No test context to post continuations to: each read's continuation runs as its result is set, so nothing here
+        // waits on a Yield racing it.
+        SynchronizationContext.SetSynchronizationContext(null);
         var opening = new CcOpening();
         var first = new TaskCompletionSource();
         int relaid = 0;

@@ -15,6 +15,75 @@ public static class DockLayout
     /// <summary>A name hidden this recently means the pointer is moving along the dock: the next one shows at once.</summary>
     public static readonly TimeSpan LabelCarry = TimeSpan.FromMilliseconds(300);
 
+    /// <summary>
+    /// Whether a press shows the desktop. The dock's ends are everything outside the icons' resting extent
+    /// (<paramref name="restStart"/> to <paramref name="restEnd"/>, centred where the row is now): a press there counts
+    /// even where a grown icon is drawn over it, so the end never moves away from the pointer going for it. Inside, a press
+    /// between icons counts only at rest; while they're magnified it may just have missed a grown icon.
+    /// </summary>
+    public static bool ShowsDesktop(double along, double restStart, double restEnd, bool onIcon, bool magnified) =>
+        along < restStart || along > restEnd || (!onIcon && !magnified);
+
+    /// <summary>
+    /// A press on the dock's end, from press to release. It shows the desktop only when let go on an end; let go anywhere
+    /// else, or lost (another window took the mouse), it's over, so a later press elsewhere never finishes it.
+    /// </summary>
+    public sealed class EndPress
+    {
+        public bool Held { get; private set; }
+
+        public void Press() => Held = true;
+
+        /// <summary>The release: true when it shows the desktop. Always ends the press.</summary>
+        public bool Release(bool atEnd)
+        {
+            bool held = Held;
+            Held = false;
+            return held && atEnd;
+        }
+
+        public void Cancel() => Held = false;
+    }
+
+    /// <summary>
+    /// Whether a release at <paramref name="at"/> is still on the dock: within the shelf (<paramref name="shelf"/>, as
+    /// drawn) on both axes, its ends reaching <see cref="EndReach"/> further along it and a few DIPs across. A release
+    /// dragged off into another app, even level with the dock's end, isn't.
+    /// </summary>
+    public static bool OnDock(System.Windows.Point at, System.Windows.Rect shelf, MacDesktop.DockEdge edge)
+    {
+        const double across = 8;
+        var area = edge == MacDesktop.DockEdge.Bottom
+            ? new System.Windows.Rect(shelf.Left - EndReach, shelf.Top - across, shelf.Width + 2 * EndReach, shelf.Height + 2 * across)
+            : new System.Windows.Rect(shelf.Left - across, shelf.Top - EndReach, shelf.Width + 2 * across, shelf.Height + 2 * EndReach);
+        return area.Contains(at);
+    }
+
+    /// <summary>How far past each end of the shelf a press still counts as the dock's end while the icons are magnified.</summary>
+    public const double EndReach = 24;
+
+    /// <summary>A minimized window's slot: the app's icon in its corner, this big.</summary>
+    public const double SlotBadge = 18;
+
+    /// <summary>
+    /// Where a minimized window's picture goes in its 48 slot: fitted to the window's shape across the top, clear of the
+    /// app's icon under its right corner. Windows draws the picture above everything in the dock and it can't be clipped,
+    /// so nothing of the dock's own may sit under it.
+    /// </summary>
+    public static System.Windows.Rect SlotPicture(double sourceWidth, double sourceHeight)
+    {
+        const double inset = 3;
+        double roomWidth = Icon - 2 * inset, roomHeight = Icon - SlotBadge - inset - 1; // ends a pixel above the icon
+        if (!(sourceWidth > 0) || !(sourceHeight > 0))
+            return new System.Windows.Rect(inset, inset, roomWidth, roomHeight);
+        double fit = Math.Min(roomWidth / sourceWidth, roomHeight / sourceHeight);
+        double width = sourceWidth * fit, height = sourceHeight * fit;
+        return new System.Windows.Rect(inset + (roomWidth - width) / 2, inset + (roomHeight - height) / 2, width, height);
+    }
+
+    /// <summary>The app's icon on a minimized window's slot: its bottom right corner.</summary>
+    public static System.Windows.Rect SlotBadgeRect => new(Icon - SlotBadge, Icon - SlotBadge, SlotBadge, SlotBadge);
+
     /// <summary>The wait before a name shows, after the last name hid at <paramref name="hiddenAt"/>.</summary>
     public static TimeSpan LabelWait(DateTime? hiddenAt, DateTime now) =>
         hiddenAt is { } hid && now - hid <= LabelCarry ? TimeSpan.Zero : LabelDelay;
@@ -346,6 +415,22 @@ public static class DockApps
         return [.. closed.Concat(recent).Where(l => !present.Contains(l)).Distinct(StringComparer.OrdinalIgnoreCase).Take(most)];
     }
 
+    /// <summary>
+    /// The minimized windows' slots, oldest minimize first (each new one goes on the right), each with its app. A window
+    /// first seen minimized now is stamped <paramref name="now"/> in <paramref name="since"/>; ones no longer minimized
+    /// leave it.
+    /// </summary>
+    public static IReadOnlyList<(ListedWindow Window, DockApp App)> Minimized(IReadOnlyList<DockApp> apps, IDictionary<nint, long> since, long now)
+    {
+        var minimized = apps.SelectMany(app => app.Windows.Where(w => w.Minimized).Select(w => (Window: w, App: app))).ToList();
+        var handles = minimized.Select(m => m.Window.Handle).ToHashSet();
+        foreach (var gone in since.Keys.Where(h => !handles.Contains(h)).ToArray())
+            since.Remove(gone);
+        foreach (var (window, _) in minimized)
+            since.TryAdd(window.Handle, now);
+        return [.. minimized.OrderBy(m => since[m.Window.Handle]).ThenBy(m => m.Window.Handle)];
+    }
+
     /// <summary>The recent apps to show: <paramref name="recent"/> as apps that aren't running, named as a pin of each would be.</summary>
     public static IReadOnlyList<DockApp> Recent(IReadOnlyList<string> recent, IReadOnlyList<DockApp> apps, Func<string, DockPin> read)
     {
@@ -452,6 +537,9 @@ public static class DockFinder
 
     /// <summary>The command that opens a new Finder window (Finder's <c>FinderModule.NewWindowCommand</c>).</summary>
     public const string NewWindow = "finder/new";
+
+    /// <summary>Finder's folder verb (<c>FinderModule.OpenVerb</c>): a new Finder window at the folder.</summary>
+    public const string Verb = "finder";
 
     /// <summary>Finder's windows, as its tile, and every other window for the app tiles.</summary>
     public static (DockApp Finder, IReadOnlyList<ListedWindow> Others) Split(IReadOnlyList<ListedWindow> windows, Func<ListedWindow, string?> appIdOf)

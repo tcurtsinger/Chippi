@@ -31,6 +31,11 @@ public sealed class MacDesktopRows : UserControl
     private readonly Dock.StyleSwatches _iconStyle = new();
     private readonly ComboBox _tint = SettingsLayout.Combo([.. Dock.IconStyles.Tints.Select(t => t.Name)]);
     private readonly ToggleButton _labels = Switch("Labels"), _recent = Switch("Recent apps");
+    private readonly ComboBox _minimize = SettingsLayout.Combo(["App icon", "Dock"]);
+    private readonly ToggleButton _showDesktop = Switch("Show desktop on empty press");
+    private readonly Card _stacks = new();
+    private readonly Button _addFolder = new() { Content = "Browse", VerticalAlignment = VerticalAlignment.Center };
+    private string _stacksKey = "";
     private readonly TextBlock _error = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
     private readonly Card _items = new(), _tiles = new();
     private readonly Button _add = new() { VerticalAlignment = VerticalAlignment.Center }, _addTile = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -48,6 +53,7 @@ public sealed class MacDesktopRows : UserControl
         AutomationProperties.SetName(_position, "Position");
         AutomationProperties.SetName(_size, "Magnified size");
         AutomationProperties.SetName(_tint, "Tint");
+        AutomationProperties.SetName(_minimize, "Minimize into");
         _error.SetResourceReference(StyleProperty, "CaptionTextStyle");
         _error.SetResourceReference(TextBlock.ForegroundProperty, "WarningTextBrush");
 
@@ -85,6 +91,13 @@ public sealed class MacDesktopRows : UserControl
                     SettingsLayout.Row("Tint", _tint),
                     SettingsLayout.Row("Labels", _labels),
                     SettingsLayout.Row("Recent apps", _recent)),
+                SettingsLayout.Section("Windows"),
+                SettingsLayout.Card(
+                    SettingsLayout.Row("Minimize into", _minimize),
+                    SettingsLayout.Row("Show desktop on empty press", _showDesktop)),
+                SettingsLayout.Section("Stacks"),
+                _stacks,
+                SettingsLayout.Card(SettingsLayout.Row("Add folder", _addFolder)),
             },
         };
         Content = new StackPanel
@@ -112,6 +125,11 @@ public sealed class MacDesktopRows : UserControl
         _tint.SelectionChanged += (_, _) => Save(s => s with { Tint = Dock.IconStyles.Tints[Math.Max(0, _tint.SelectedIndex)].Hex });
         Hook(_labels, on => s => s with { Labels = on });
         Hook(_recent, on => s => s with { RecentApps = on });
+        _minimize.SelectionChanged += (_, _) => Save(s => s with { MinimizeInto = (DockMinimize)Math.Max(0, _minimize.SelectedIndex) });
+        Hook(_showDesktop, on => s => s with { ShowDesktop = on });
+        _addFolder.SetResourceReference(StyleProperty, "SecondaryButtonStyle");
+        AutomationProperties.SetName(_addFolder, "Add folder");
+        _addFolder.Click += (_, _) => AddFolder();
 
         Loaded += (_, _) =>
         {
@@ -203,6 +221,9 @@ public sealed class MacDesktopRows : UserControl
             _tint.IsEnabled = s.IconStyle == DockIconStyle.Tinted;
             Set(_labels, s.Labels);
             Set(_recent, s.RecentApps);
+            _minimize.SelectedIndex = (int)s.MinimizeInto;
+            Set(_showDesktop, s.ShowDesktop);
+            RefreshStacks();
             RefreshItems();
             RefreshTiles();
             Dim(_surfaces, s.IsMac);
@@ -216,6 +237,49 @@ public sealed class MacDesktopRows : UserControl
             }
         }
         finally { _updating = false; }
+    }
+
+    // ----- Stacks -----
+
+    private IReadOnlyList<DockStack> StacksNow => Dock.DockStacks.Of(_module.Settings, Dock.DockController.Downloads);
+
+    /// <summary>A row per stack with Remove. Built again only when the folders change.</summary>
+    private void RefreshStacks()
+    {
+        var stacks = StacksNow;
+        string key = string.Join('|', stacks.Select(st => st.Folder));
+        if (key == _stacksKey && _stacks.Children.Count > 0)
+            return;
+        _stacksKey = key;
+        _stacks.Children.Clear();
+        foreach (var stack in stacks)
+        {
+            string folder = stack.Folder;
+            var remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+            remove.SetResourceReference(StyleProperty, "SubtleButtonStyle");
+            AutomationProperties.SetName(remove, "Remove " + Dock.DockStacks.Name(folder));
+            remove.Click += (_, _) => Save(s => s with { Stacks = Dock.DockStacks.Remove(StacksNow, folder) });
+            var glyph = Dock.DockStacks.Same(folder, Dock.DockController.Downloads) ? LucideIcons.Download : LucideIcons.Folder;
+            var row = Row(null, glyph, Dock.DockStacks.Name(folder), remove);
+            row.ToolTip = folder;
+            _stacks.Children.Add(row);
+        }
+        if (stacks.Count == 0)
+            _stacks.Children.Add(new Border { MinHeight = SettingsLayout.RowHeight, Padding = new Thickness(16, 0, 8, 0), Child = new TextBlock { Text = "None", VerticalAlignment = VerticalAlignment.Center, Opacity = 0.62 } });
+    }
+
+    private void AddFolder()
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Multiselect = true };
+        if ((Window.GetWindow(this) is { } owner ? dialog.ShowDialog(owner) : dialog.ShowDialog()) != true)
+            return;
+        Save(s =>
+        {
+            var stacks = Dock.DockStacks.Of(s, Dock.DockController.Downloads);
+            foreach (var folder in dialog.FolderNames)
+                stacks = Dock.DockStacks.Add(stacks, folder);
+            return s with { Stacks = stacks };
+        });
     }
 
     // ----- Menu bar items -----
