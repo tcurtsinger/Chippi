@@ -121,23 +121,50 @@ internal sealed class WindowsBluetooth : IBluetoothDevices
     public Task<bool> SetConnectedAsync(CcDevice device, bool connected) => Task.FromResult(false);
 }
 
+/// <summary>What a write of a new profile did: made it, found one of that name already there (kept as it is), or failed.</summary>
+internal enum WlanProfileWrite { Made, Exists, Failed }
+
+/// <summary>A network as the WLAN list reads it.</summary>
+internal sealed record WlanNetwork(string Profile, byte[] Ssid, uint Signal, bool Secured, uint Auth, uint Cipher, uint Flags);
+
+/// <summary>The WLAN calls Control Center makes, on one client handle; tests stand in for it.</summary>
+internal interface IWlanClient : IDisposable
+{
+    Guid? Interface { get; }
+    void Scan(Guid iface);
+    (List<WlanNetwork> Networks, bool Denied) Available(Guid iface);
+    string? ConnectedSsid(Guid iface);
+
+    /// <summary>Writes a new profile, never over one of the same name.</summary>
+    WlanProfileWrite AddProfile(Guid iface, string xml);
+
+    void DeleteProfile(Guid iface, string name);
+    bool Connect(Guid iface, string profile);
+}
+
 /// <summary>
 /// The native Wi-Fi API on the first wireless interface. Windows hides network names from apps without location access:
 /// the list call answers access denied then, and the list asks for it. A new network's profile is made from its
-/// security and the password, and removed again when the connection doesn't take.
+/// security and the password, never over a saved one (Windows or another join may have saved it since the scan), and
+/// only a profile this join made is removed when the connection doesn't take. One join runs at a time: a second press
+/// while one is pending waits for that one.
 /// </summary>
-internal sealed class WindowsWifi : IWifi
+internal sealed class WindowsWifi(Func<IWlanClient?>? open = null, Func<TimeSpan, Task>? delay = null) : IWifi
 {
     private const int AccessDenied = 5;
     private const uint Connected = 0x1, HasProfile = 0x2;
 
+    private readonly Func<IWlanClient?> _open = open ?? Client.Open;
+    private readonly Func<TimeSpan, Task> _delay = delay ?? (time => Task.Delay(time));
     private readonly Dictionary<string, Seen> _seen = new(StringComparer.Ordinal);
+    private readonly Lock _joining = new();
+    private Task<bool>? _join;
 
     private sealed record Seen(byte[] Ssid, uint Auth, uint Cipher, string? Profile);
 
     public Task<string?> ConnectedAsync() => Task.Run(() =>
     {
-        using var client = Client.Open();
+        using var client = _open();
         if (client?.Interface is not { } iface)
             return null;
         string? name = client.ConnectedSsid(iface);
@@ -154,13 +181,13 @@ internal sealed class WindowsWifi : IWifi
 
     public Task<CcNetworks> ListAsync(bool scan) => Task.Run(async () =>
     {
-        using var client = Client.Open();
+        using var client = _open();
         if (client?.Interface is not { } iface)
             return new CcNetworks([]);
         if (scan)
         {
             client.Scan(iface);
-            await Task.Delay(2500); // Windows finishes a scan within about four seconds; most networks answer in the first two
+            await _delay(TimeSpan.FromMilliseconds(2500)); // Windows finishes a scan within about four seconds; most networks answer in the first two
         }
         var (networks, denied) = client.Available(iface);
         if (denied)
@@ -189,14 +216,24 @@ internal sealed class WindowsWifi : IWifi
     private static bool Better(CcNetwork a, CcNetwork b) =>
         a.Connected != b.Connected ? a.Connected : a.Saved != b.Saved ? a.Saved : a.Signal > b.Signal;
 
-    public Task<bool> ConnectAsync(CcNetwork network, string? password) => Task.Run(async () =>
+    public Task<bool> ConnectAsync(CcNetwork network, string? password)
+    {
+        lock (_joining)
+        {
+            if (_join is { IsCompleted: false } pending)
+                return pending; // one join per interface: a second press waits for the first
+            return _join = Task.Run(() => JoinAsync(network, password));
+        }
+    }
+
+    private async Task<bool> JoinAsync(CcNetwork network, string? password)
     {
         Seen? seen;
         lock (_seen)
             seen = _seen.GetValueOrDefault(network.Name);
         if (seen is null)
             return false;
-        using var client = Client.Open();
+        using var client = _open();
         if (client?.Interface is not { } iface)
             return false;
         string? profile = seen.Profile;
@@ -205,10 +242,17 @@ internal sealed class WindowsWifi : IWifi
         {
             if (Profiles.Xml(network.Name, seen.Ssid, seen.Auth, seen.Cipher, password) is not { } xml)
                 return false; // WEP, enterprise and the like: Network settings handles those
-            if (!client.SetProfile(iface, xml))
-                return false;
+            switch (client.AddProfile(iface, xml))
+            {
+                case WlanProfileWrite.Made:
+                    made = true;
+                    break;
+                case WlanProfileWrite.Exists:
+                    break; // saved since the scan: joined with it, and kept whatever happens
+                default:
+                    return false;
+            }
             profile = network.Name;
-            made = true;
         }
         if (!client.Connect(iface, profile))
         {
@@ -219,17 +263,17 @@ internal sealed class WindowsWifi : IWifi
         // The connection settles later: watch for it (a wrong password never connects).
         for (int i = 0; i < 30; i++)
         {
-            await Task.Delay(500);
+            await _delay(TimeSpan.FromMilliseconds(500));
             if (client.ConnectedSsid(iface) == network.Name)
                 return true;
         }
         if (made)
             client.DeleteProfile(iface, profile);
         return false;
-    });
+    }
 
     /// <summary>A WLAN client handle, the first interface, and the calls Control Center makes.</summary>
-    private sealed class Client : IDisposable
+    private sealed class Client : IWlanClient
     {
         private readonly nint _handle;
         public Guid? Interface { get; }
@@ -255,9 +299,9 @@ internal sealed class WindowsWifi : IWifi
 
         public void Scan(Guid iface) => WlanScan(_handle, ref iface, 0, 0, 0);
 
-        public (List<Available> Networks, bool Denied) Available(Guid iface)
+        public (List<WlanNetwork> Networks, bool Denied) Available(Guid iface)
         {
-            var networks = new List<Available>();
+            var networks = new List<WlanNetwork>();
             int result = WlanGetAvailableNetworkList(_handle, ref iface, 0, 0, out nint list);
             if (result == AccessDenied)
                 return (networks, true);
@@ -273,7 +317,7 @@ internal sealed class WindowsWifi : IWifi
                     int length = Math.Clamp(Marshal.ReadInt32(at + 512), 0, 32);
                     var ssid = new byte[length];
                     Marshal.Copy(at + 516, ssid, 0, length);
-                    networks.Add(new Available(profile, ssid, (uint)Marshal.ReadInt32(at + 604), Marshal.ReadInt32(at + 608) != 0,
+                    networks.Add(new WlanNetwork(profile, ssid, (uint)Marshal.ReadInt32(at + 604), Marshal.ReadInt32(at + 608) != 0,
                         (uint)Marshal.ReadInt32(at + 612), (uint)Marshal.ReadInt32(at + 616), (uint)Marshal.ReadInt32(at + 620)));
                 }
             }
@@ -298,7 +342,12 @@ internal sealed class WindowsWifi : IWifi
             finally { WlanFreeMemory(data); }
         }
 
-        public bool SetProfile(Guid iface, string xml) => WlanSetProfile(_handle, ref iface, 0, xml, null, true, 0, out _) == 0;
+        public WlanProfileWrite AddProfile(Guid iface, string xml) => WlanSetProfile(_handle, ref iface, 0, xml, null, false, 0, out _) switch
+        {
+            0 => WlanProfileWrite.Made,
+            183 => WlanProfileWrite.Exists, // ERROR_ALREADY_EXISTS: overwrite is off
+            _ => WlanProfileWrite.Failed,
+        };
 
         public void DeleteProfile(Guid iface, string name) => WlanDeleteProfile(_handle, ref iface, name, 0);
 
@@ -311,7 +360,6 @@ internal sealed class WindowsWifi : IWifi
         public void Dispose() => WlanCloseHandle(_handle, 0);
     }
 
-    private sealed record Available(string Profile, byte[] Ssid, uint Signal, bool Secured, uint Auth, uint Cipher, uint Flags);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct ConnectionParameters

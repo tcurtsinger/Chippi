@@ -54,7 +54,8 @@ internal sealed class ControlCenterWindow : Window, ICcSurface
     private double _scale = 1;
     private DispatcherTimer? _watch;
     private Stopwatch? _unroll;
-    private bool _pressed, _closing;
+    private bool _pressed;
+    private readonly CcOpening _opening = new();
 
     /// <summary>It closed: the bar's Controls icon goes dark.</summary>
     public event Action? Shut;
@@ -112,7 +113,7 @@ internal sealed class ControlCenterWindow : Window, ICcSurface
         };
     }
 
-    public bool IsOpen { get; private set; }
+    public bool IsOpen => _opening.IsOpen;
 
     public CcModel Model => _model;
 
@@ -147,14 +148,18 @@ internal sealed class ControlCenterWindow : Window, ICcSurface
         if (Native.Area(monitor) is not { } area)
             return;
         (Monitor, _work, _scale) = (monitor, area.Work, area.Scale);
-        _closing = false;
-        await _panel.RefreshAsync();
-        if (_closing)
-            return;
+        // The warmed panel shows at once and Windows is read again behind it; a dismissal meanwhile ends this open.
+        await _opening.OpenAsync(_panel.Tiles.Count > 0, _panel.RefreshAsync, () =>
+        {
+            ShowNow();
+            Log.Info($"Control Center: opened in {timer.Elapsed.TotalMilliseconds:0} ms");
+        }, Relayout);
+    }
+
+    private void ShowNow()
+    {
         _list.Visibility = Visibility.Collapsed;
-        _panel.Measure(new Size(CcPlacement.Width, double.PositiveInfinity));
-        _panelRect = CcPlacement.Panel(_work, _scale, _panel.DesiredSize.Height);
-        _listRect = CcPlacement.List(_panelRect, _work, _scale, _work.Height / _scale);
+        MeasurePanel();
         Place();
         _before = Native.GetForegroundWindow();
         _panelGlass ??= DockBackdrop.Create(ThemeManager.IsLight);
@@ -162,14 +167,31 @@ internal sealed class ControlCenterWindow : Window, ICcSurface
         var palette = Palette(_panelGlass is not null);
         _panel.SetPalette(palette);
         _list.SetPalette(palette);
-        IsOpen = true;
         Show();
         if (_hwnd != 0 && ForegroundRight.Take(_hwnd))
             Activate();
         Keyboard.Focus(_panel);
         StartWatch();
         Unroll();
-        Log.Info($"Control Center: opened in {timer.Elapsed.TotalMilliseconds:0} ms");
+    }
+
+    private void MeasurePanel()
+    {
+        _panel.Measure(new Size(CcPlacement.Width, double.PositiveInfinity));
+        _panelRect = CcPlacement.Panel(_work, _scale, _panel.DesiredSize.Height);
+        _listRect = CcPlacement.List(_panelRect, _work, _scale, _work.Height / _scale);
+    }
+
+    /// <summary>The read behind the open came in: the panel may have changed height (a tile came or went).</summary>
+    private void Relayout()
+    {
+        double before = _panelRect.Height;
+        MeasurePanel();
+        if (Math.Abs(_panelRect.Height - before) < 0.5)
+            return;
+        Place();
+        if (_unroll is null || _unroll.Elapsed.TotalMilliseconds >= UnrollMs || Motion.IsReduced)
+            Reveal(1);
     }
 
     /// <summary>The window covers the panel and the room for its list; each sits on the canvas at its place.</summary>
@@ -298,10 +320,8 @@ internal sealed class ControlCenterWindow : Window, ICcSurface
     /// </summary>
     public void Hide(bool giveBack)
     {
-        _closing = true;
-        if (!IsOpen)
+        if (!_opening.Close())
             return;
-        IsOpen = false;
         _watch?.Stop();
         CompositionTarget.Rendering -= OnFrame;
         _list.Visibility = Visibility.Collapsed;
