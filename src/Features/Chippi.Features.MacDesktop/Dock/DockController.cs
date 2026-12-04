@@ -217,12 +217,18 @@ internal sealed class DockController : IDisposable
         return path;
     }
 
-    private void Save(MacDesktopSettings settings)
+    /// <summary>Saves the dock's settings; false when the write failed (logged), so the caller can keep what it had.</summary>
+    private bool Save(MacDesktopSettings settings)
     {
-        try { _ = _module.ApplyAsync(settings); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        try
+        {
+            _ = _module.ApplyAsync(settings);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
             Log.Warn("macOS shell: saving the dock failed", ex);
+            return false;
         }
     }
 
@@ -332,12 +338,16 @@ internal sealed class DockController : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             Log.Warn("macOS shell: keeping a dock icon failed", ex);
+            _window?.ShowStatus("Change failed");
             return;
         }
         SetIcon(app, kept);
     }
 
-    /// <summary>Keeps <paramref name="kept"/> as the app's icon (null: its own again) and deletes the copy it replaces.</summary>
+    /// <summary>
+    /// Keeps <paramref name="kept"/> as the app's icon (null: its own again). The copy it replaces is deleted only once the
+    /// settings are saved; a failed save keeps the old icon and deletes only the new copy.
+    /// </summary>
     private void SetIcon(DockApp app, string? kept)
     {
         string key = DockApps.Key(app.Launch);
@@ -347,9 +357,8 @@ internal sealed class DockController : IDisposable
             icons.Remove(key);
         else
             icons[key] = kept;
-        Save(Settings with { CustomIcons = icons.Count == 0 ? null : icons });
-        if (!string.Equals(old, kept, StringComparison.OrdinalIgnoreCase))
-            DockIcons.Drop(old, IconFolder);
+        if (!DockIcons.Swap(old, kept, IconFolder, () => Save(Settings with { CustomIcons = icons.Count == 0 ? null : icons })))
+            _window?.ShowStatus(kept is null ? "Reset failed" : "Change failed");
     }
 
     // ----- Menus -----

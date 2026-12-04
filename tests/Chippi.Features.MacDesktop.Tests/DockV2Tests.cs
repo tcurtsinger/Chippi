@@ -127,6 +127,33 @@ public sealed class DockV2Tests
         finally { Directory.Delete(root, recursive: true); }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_failed_save_keeps_the_old_icon_and_drops_only_the_new_copy(bool reset)
+    {
+        string root = Directory.CreateTempSubdirectory("chippi-dock-icons-").FullName;
+        try
+        {
+            string folder = Path.Combine(root, DockIcons.FolderName);
+            Directory.CreateDirectory(folder);
+            string old = Path.Combine(folder, "old.png"), fresh = Path.Combine(folder, "new.png");
+            File.WriteAllBytes(old, [1]);
+            File.WriteAllBytes(fresh, [2]);
+            string? kept = reset ? null : fresh;
+            Assert.False(DockIcons.Swap(old, kept, folder, () => false)); // the settings store refused the write
+            Assert.True(File.Exists(old));
+            Assert.Equal(reset, File.Exists(fresh)); // Change drops its new copy; Reset had none
+
+            File.WriteAllBytes(fresh, [2]); // picked again
+            Assert.True(DockIcons.Swap(old, kept, folder, () => true));
+            Assert.False(File.Exists(old));
+            if (!reset)
+                Assert.True(File.Exists(fresh));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     [Fact]
     public void A_png_loads_as_a_fitted_premultiplied_icon_and_a_bad_one_as_none()
     {

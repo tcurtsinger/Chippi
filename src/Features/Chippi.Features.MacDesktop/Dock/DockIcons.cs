@@ -35,6 +35,23 @@ internal static class DockIcons
         return target;
     }
 
+    /// <summary>
+    /// Moves a pin from the copy <paramref name="old"/> to <paramref name="kept"/> (null: its own icon) by
+    /// <paramref name="save"/>: saved, the old copy is deleted; not saved, the old one stays and only the new copy goes.
+    /// </summary>
+    public static bool Swap(string? old, string? kept, string folder, Func<bool> save)
+    {
+        if (!save())
+        {
+            if (!string.Equals(old, kept, StringComparison.OrdinalIgnoreCase))
+                Drop(kept, folder);
+            return false;
+        }
+        if (!string.Equals(old, kept, StringComparison.OrdinalIgnoreCase))
+            Drop(old, folder);
+        return true;
+    }
+
     /// <summary>Deletes a kept copy, only ever one in <paramref name="folder"/>.</summary>
     public static void Drop(string? kept, string folder)
     {
