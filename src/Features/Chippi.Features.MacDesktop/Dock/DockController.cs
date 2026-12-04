@@ -41,6 +41,9 @@ internal sealed class DockController : IDisposable
 
     public IReadOnlyList<DockApp> Apps { get; private set; } = [];
 
+    /// <summary>The last apps closed that aren't pinned, shown after a divider while Recent apps is on; else empty.</summary>
+    public IReadOnlyList<DockApp> Recent { get; private set; } = [];
+
     /// <summary>The Finder tile with its windows, while the Finder feature runs; else null.</summary>
     public DockApp? Finder { get; private set; }
 
@@ -163,8 +166,18 @@ internal sealed class DockController : IDisposable
         Finder = null;
         if (_shell.Context.IsFeatureRunning(DockFinder.Feature))
             (Finder, windows) = DockFinder.Split(windows, AppId);
+        var before = Apps;
         Apps = DockApps.Arrange(DockApps.Compose(pins, windows, AppId, Named), _order);
+        // Apps that closed and weren't pinned: the last three, for Recent apps (remembered whether it's on or not).
+        var remembered = Settings.Recent ?? [];
+        var recent = before.Count == 0 ? remembered : DockApps.Remember(remembered, before, Apps);
+        // An app whose windows moved to another desktop hasn't closed: asked again over every desktop before it's kept.
+        if (!recent.SequenceEqual(remembered, StringComparer.OrdinalIgnoreCase))
+            recent = DockApps.Remember(remembered, before, DockApps.Compose(pins, _list.Read(includeOtherDesktops: true), AppId, Named));
+        Recent = Settings.RecentApps ? DockApps.Recent(recent, Apps, DockPins.Read) : [];
         _window?.SetApps(Apps);
+        if (!recent.SequenceEqual(remembered, StringComparer.OrdinalIgnoreCase))
+            Save(Settings with { Recent = recent });
     }
 
     /// <summary>
@@ -204,12 +217,18 @@ internal sealed class DockController : IDisposable
         return path;
     }
 
-    private void Save(MacDesktopSettings settings)
+    /// <summary>Saves the dock's settings; false when the write failed (logged), so the caller can keep what it had.</summary>
+    private bool Save(MacDesktopSettings settings)
     {
-        try { _ = _module.ApplyAsync(settings); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        try
+        {
+            _ = _module.ApplyAsync(settings);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
             Log.Warn("macOS shell: saving the dock failed", ex);
+            return false;
         }
     }
 
@@ -298,6 +317,51 @@ internal sealed class DockController : IDisposable
         }
     }
 
+    // ----- Icons -----
+
+    private string IconFolder => Path.Combine(_shell.Context.DataDirectory, DockIcons.FolderName);
+
+    /// <summary>The icon picked for the app with Change icon, while its copy is there; else null.</summary>
+    public string? CustomIcon(DockApp app) =>
+        Settings.CustomIcons?.GetValueOrDefault(DockApps.Key(app.Launch)) is { } path && File.Exists(path) ? path : null;
+
+    /// <summary>The icon the app's tile shows: the one picked for it, or its own.</summary>
+    public string IconOf(DockApp app) => CustomIcon(app) ?? app.Launch;
+
+    private void ChangeIcon(DockApp app)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = DockIcons.Filter, CheckFileExists = true };
+        if (dialog.ShowDialog() != true || !DockIcons.Accepts(dialog.FileName))
+            return;
+        string kept;
+        try { kept = DockIcons.Keep(dialog.FileName, IconFolder, app.Launch, DateTime.UtcNow); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Log.Warn("macOS shell: keeping a dock icon failed", ex);
+            _window?.ShowStatus("Change failed");
+            return;
+        }
+        SetIcon(app, kept);
+    }
+
+    /// <summary>
+    /// Keeps <paramref name="kept"/> as the app's icon (null: its own again). Whichever copy the module's committed settings
+    /// name after the save is kept and the other deleted, so a failed save keeps the old icon.
+    /// </summary>
+    private void SetIcon(DockApp app, string? kept)
+    {
+        string key = DockApps.Key(app.Launch);
+        var icons = new Dictionary<string, string>(Settings.CustomIcons ?? new Dictionary<string, string>());
+        icons.TryGetValue(key, out var old);
+        if (kept is null)
+            icons.Remove(key);
+        else
+            icons[key] = kept;
+        var next = Settings with { CustomIcons = icons.Count == 0 ? null : icons };
+        if (!DockIcons.Swap(old, kept, IconFolder, () => Save(next), () => Settings.CustomIcons?.GetValueOrDefault(key)))
+            _window?.ShowStatus(kept is null ? "Reset failed" : "Change failed");
+    }
+
     // ----- Menus -----
 
     public IReadOnlyList<BarMenuItem> Menu(DockApp app)
@@ -319,6 +383,12 @@ internal sealed class DockController : IDisposable
                 : new BarMenuItem("Keep in Dock") { Run = () => Pin(app.Launch, null) });
         if (File.Exists(app.Path))
             items.Add(new BarMenuItem("Show in Explorer") { Run = () => ShowInExplorer(app.Path) });
+        if (!finder)
+        {
+            items.Add(new BarMenuItem("Change icon…") { Run = () => ChangeIcon(app) });
+            if (CustomIcon(app) is not null)
+                items.Add(new BarMenuItem("Reset icon") { Run = () => SetIcon(app, null) });
+        }
         if (app.Running)
         {
             items.Add(BarMenuItem.Separator);
