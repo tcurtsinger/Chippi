@@ -120,7 +120,9 @@ public sealed class CaptureRecentTests
         Press(view.CopyButton);
         Assert.Equal(1, model.Copies);
         pending.SetResult(true);
-        Pump(TimeSpan.FromMilliseconds(50));
+        // One pass of the dispatcher runs the copy's continuation. No wall-clock pump: "Copied" clears itself 3 s after
+        // it shows, and a stalled runner once outlasted a 50 ms pump by that much.
+        Drain();
         Assert.True(view.CopyButton.IsEnabled);
         Assert.Equal("Copied", view.Status);
     });
@@ -137,6 +139,14 @@ public sealed class CaptureRecentTests
             Assert.True(view.Picture.RenderSize.Height >= 200, $"picture {view.Picture.RenderSize.Height}");
         }
     });
+
+    /// <summary>Runs what's queued on the dispatcher down to Background, once.</summary>
+    private static void Drain()
+    {
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => frame.Continue = false);
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+    }
 
     private static void Press(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
 
