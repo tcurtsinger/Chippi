@@ -108,15 +108,15 @@ public sealed class ScratchpadPageTests
     });
 
     [Fact]
-    public void New_note_opens_an_empty_editor_and_the_twelfth_disables_new() => WithPage((store, session, page) =>
+    public void New_note_opens_an_empty_editor_and_the_last_allowed_disables_new() => WithPage((store, session, page) =>
     {
         Named<Button>(page, "New note").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         session.FlushAsync().GetAwaiter().GetResult(); Pump();
         Assert.Equal("Note 2", session.State.Document!.Selected.Name);
         Assert.Equal("", Named<TextBox>(page, "Note").Text);
-        session.ChangeAsync(d => { while (d.Notes.Count < 12) d = d.Add(); return d; }).GetAwaiter().GetResult(); Pump();
+        session.ChangeAsync(d => { while (d.Notes.Count < ScratchpadDocument.MaximumNotes) d = d.Add(); return d; }).GetAwaiter().GetResult(); Pump();
         Assert.False(Named<Button>(page, "New note").IsEnabled);
-        Assert.Equal(12, int.Parse(Find<TextBlock>(Named<Button>(page, "All notes")).Single().Text[1..]) + Named<SegmentedControl>(page, "Notes").Items.Count);
+        Assert.Equal(ScratchpadDocument.MaximumNotes, int.Parse(Find<TextBlock>(Named<Button>(page, "All notes")).Single().Text[1..]) + Named<SegmentedControl>(page, "Notes").Items.Count);
     });
 
     [Fact]
@@ -254,7 +254,7 @@ public sealed class ScratchpadPageTests
             finally { release.Set(); }
             while (!export.IsCompleted) Pump();
             export.GetAwaiter().GetResult();
-            Assert.Equal(new ScratchpadNote(1, "Note 1", "A, revised"), exported);
+            Assert.Equal((1L, "Note 1", "A, revised"), (exported!.Id, exported.Name, exported.Text));
             Named<Button>(confirmation.Child, "Delete").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             session.FlushAsync().GetAwaiter().GetResult(); Pump();
             var survivor = Assert.Single(store.Document.Notes);

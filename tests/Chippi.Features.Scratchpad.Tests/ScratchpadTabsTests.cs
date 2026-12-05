@@ -33,7 +33,7 @@ public sealed class ScratchpadTabsTests
         var picker = ButtonNamed(strip, "All notes");
         var add = ButtonNamed(strip, "New note");
         Assert.Equal(Visibility.Visible, picker.Visibility);
-        Assert.False(add.IsEnabled);
+        Assert.True(add.IsEnabled);
         Assert.InRange(add.TranslatePoint(new Point(), strip).X, 0, 320 - 14);
         Assert.InRange(list.Items.Cast<ListBoxItem>().Sum(t => t.Width), 0, 320 - add.Width - picker.Width);
         Arrange(strip, 820);

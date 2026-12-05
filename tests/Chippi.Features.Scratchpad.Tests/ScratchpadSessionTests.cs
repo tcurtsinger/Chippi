@@ -10,7 +10,7 @@ public sealed class ScratchpadSessionTests
 {
     private sealed class MemoryStore : IScratchpadStore
     {
-        public ScratchpadDocument Saved { get; private set; } = ScratchpadDocument.Empty();
+        public ScratchpadDocument Saved { get; private set; } = ScratchpadDocument.Empty().Loaded(DateTimeOffset.UnixEpoch); // timed, so a load saves nothing
         public int Writes { get; private set; }
         public bool FailRead { get; set; }
         public bool FailWrite { get; set; }

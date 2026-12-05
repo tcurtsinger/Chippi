@@ -138,7 +138,7 @@ internal sealed class ScratchpadTabs : Grid
         _notes = notes;
         _selectedId = selectedId;
         _add.IsEnabled = notes.Length < ScratchpadDocument.MaximumNotes;
-        _add.ToolTip = _add.IsEnabled ? "New note" : "12-note limit";
+        _add.ToolTip = _add.IsEnabled ? "New note" : $"{ScratchpadDocument.MaximumNotes}-note limit";
         LayoutTabs();
     }
 
@@ -175,7 +175,8 @@ internal sealed class ScratchpadTabs : Grid
             widths[_selectedId] = Math.Min(widths[_selectedId], available);
             var remaining = available - widths[_selectedId];
             var visible = new HashSet<long> { _selectedId };
-            foreach (var note in _notes)
+            // The newest notes keep their tabs; the picker lists them all.
+            foreach (var note in Enumerable.Reverse(_notes))
             {
                 if (note.Id == _selectedId) continue;
                 if (widths[note.Id] > remaining) break;
