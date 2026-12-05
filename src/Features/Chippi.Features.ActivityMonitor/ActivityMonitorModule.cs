@@ -53,6 +53,7 @@ public sealed class ActivityMonitorModule : IFeatureModule
 
     public Task StartAsync(ModuleContext context, CancellationToken ct)
     {
+        _generation++;
         _context = context;
         _settings = context.Settings.Get<ActivityMonitorSettings>().Validated();
         context.Ui.AddCommands(() =>
@@ -63,24 +64,38 @@ public sealed class ActivityMonitorModule : IFeatureModule
         return Task.CompletedTask;
     }
 
-    public Task StopAsync(CancellationToken ct)
+    /// <summary>
+    /// Closes the window, then ends the reader once no read is running on it (the read that's running finishes first; reads queued
+    /// behind it find the reader gone and read nothing). An open still reading from before can't show a window after this.
+    /// </summary>
+    public async Task StopAsync(CancellationToken ct)
     {
+        _generation++;
         _window?.Close();
         _window = null;
         _context = null;
-        (_open as IDisposable)?.Dispose();
+        var pc = _open;
         _open = null;
-        return Task.CompletedTask;
+        if (pc is not IDisposable disposable)
+            return;
+        var gate = AmModel.GateOf(pc);
+        await gate.WaitAsync(CancellationToken.None);
+        try { disposable.Dispose(); }
+        finally { gate.Release(); }
     }
 
     /// <summary>The command: the window to the front, or a new one, opened already filled.</summary>
     public void Open() => _ = OpenAsync();
 
-    private bool _opening;
+    // Each start and stop is a new generation: an open belongs to the one it began in.
+    private int _generation, _openingIn = -1;
+
+    /// <summary>Stands in for the window (tests): called with the filled model where the window would show.</summary>
+    internal Action<AmModel>? ShowForTests { get; set; }
 
     internal async Task OpenAsync()
     {
-        if (_context is not { } context || _opening)
+        if (_context is not { } context || _openingIn == _generation)
             return;
         if (_window is { } shown)
         {
@@ -89,22 +104,21 @@ public sealed class ActivityMonitorModule : IFeatureModule
             shown.Activate();
             return;
         }
-        _opening = true;
+        int generation = _openingIn = _generation;
         try
         {
-            // One reader while the feature runs: a second opening finds its counters warm.
+            // One reader while the feature runs: a second opening finds its counters warm. Its first read waits its turn on the
+            // reader's gate, as every poll and End's read do.
             var pc = _open ??= _pc();
             var model = new AmModel(pc, () => context.Admin);
-            AmSnapshot first;
-            try { first = await Task.Run(pc.Read); }
-            catch (Exception ex)
+            await model.LoadAsync();
+            if (generation != _generation || _context is null)
+                return; // stopped (and maybe started again) while it read
+            if (ShowForTests is { } show)
             {
-                Log.Warn("Activity Monitor: reading processes failed", ex);
-                first = new([], new(), DateTimeOffset.MinValue);
-            }
-            if (_context is null)
+                show(model);
                 return;
-            model.Apply(first);
+            }
             var window = _window = new AmWindow(model, () => _settings, Save, Icon)
             {
                 ShowInFinder = path => ShowInFinder(context, path),
@@ -119,7 +133,11 @@ public sealed class ActivityMonitorModule : IFeatureModule
             window.Show();
             window.Activate();
         }
-        finally { _opening = false; }
+        finally
+        {
+            if (_openingIn == generation)
+                _openingIn = -1;
+        }
     }
 
     private static async Task<ImageSource?> Icon(string path, int pixels) => await AppIcon.LoadFittedAsync(path, Math.Clamp(pixels, 16, 64));

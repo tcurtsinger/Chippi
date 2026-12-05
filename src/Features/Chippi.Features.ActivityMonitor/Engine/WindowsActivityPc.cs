@@ -43,8 +43,13 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
     public AmSnapshot Read()
     {
         lock (_reading)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             return ReadOnce();
+        }
     }
+
+    private bool _disposed;
 
     private AmSnapshot ReadOnce()
     {
@@ -403,7 +408,17 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
         finally { CloseHandle(process); }
     }
 
-    public void Dispose() => _sensors.Dispose();
+    /// <summary>Ends the sensors once, after any read that's running.</summary>
+    public void Dispose()
+    {
+        lock (_reading)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            _sensors.Dispose();
+        }
+    }
 
     [LibraryImport("ntdll.dll")]
     private static unsafe partial int NtQueryInformationProcess(nint process, int cls, byte* info, int length, out int returned);

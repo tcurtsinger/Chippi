@@ -14,7 +14,13 @@ public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null, i
 {
     // One read at a time on a reader, for its whole life: a window's poll, End's read after it, and the next window's.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IActivityPc, SemaphoreSlim> Gates = new();
-    private readonly SemaphoreSlim _gate = Gates.GetValue(pc, _ => new SemaphoreSlim(1, 1));
+    private readonly SemaphoreSlim _gate = GateOf(pc);
+
+    /// <summary>The reader's one gate: whoever ends the reader waits on it, so no read is running when it does.</summary>
+    internal static SemaphoreSlim GateOf(IActivityPc pc) => Gates.GetValue(pc, _ => new SemaphoreSlim(1, 1));
+
+    /// <summary>The first read, before the window shows: it waits its turn on the reader's gate.</summary>
+    public Task LoadAsync() => ReadNowAsync();
 
     /// <summary>Chippi's own process: never ended from here, alone or in a tree (it would leave the taskbar hidden).</summary>
     private readonly int _self = self ?? Environment.ProcessId;
@@ -87,6 +93,7 @@ public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null, i
         AmSnapshot snapshot;
         await _gate.WaitAsync();
         try { snapshot = await Task.Run(pc.Read); }
+        catch (ObjectDisposedException) { return; } // the feature stopped: the reader is gone
         catch (Exception ex)
         {
             Log.Warn("Activity Monitor: reading processes failed", ex);
