@@ -249,7 +249,7 @@ internal sealed class NotesView : Grid
     private void ShowNote(ScratchpadNote? note, ScratchpadDocument? doc)
     {
         // A failed write shows even with no note left selected (the last one in a folder deleted, a folder renamed).
-        bool failed = _model.SaveFailed;
+        bool failed = _model.SaveFailed || Failure is not null;
         _doc.Visibility = note is null && !failed ? Visibility.Collapsed : Visibility.Visible;
         _editor.Visibility = note is null ? Visibility.Hidden : Visibility.Visible;
         _noteless.Visibility = note is null && doc is not null && !failed ? Visibility.Visible : Visibility.Collapsed;
@@ -287,7 +287,7 @@ internal sealed class NotesView : Grid
     {
         _dateRow.Children.Clear();
         RestoreButton = null;
-        if (_model.SaveFailed)
+        if (_model.SaveFailed || Failure is not null)
             DrawFailed();
         else if (note.DeletedAt is not null)
         {
@@ -303,12 +303,20 @@ internal sealed class NotesView : Grid
 
     private void DrawFailed()
     {
+        if (!_model.SaveFailed && Failure is { } failure)
+        {
+            _dateRow.Children.Add(Parts.Text(failure, 12, _p.Failed));
+            return;
+        }
         _dateRow.Children.Add(Parts.Text("Save failed", 12, _p.Failed));
         _dateRow.Children.Add(Pill("Retry", () => _ = RetryAsync()));
     }
 
     /// <summary>Whether "Save failed" with Retry shows, for tests.</summary>
-    internal bool SaveFailedShown => _doc.Visibility == Visibility.Visible && _dateRow.Children.OfType<TextBlock>().Any(t => t.Text == "Save failed");
+    internal bool SaveFailedShown => Says("Save failed");
+
+    /// <summary>Whether the note's date row shows <paramref name="text"/> (for tests).</summary>
+    internal bool Says(string text) => _doc.Visibility == Visibility.Visible && _dateRow.Children.OfType<TextBlock>().Any(t => t.Text == text);
 
     /// <summary>The detail pane's Restore, for tests; null when it isn't shown.</summary>
     internal FlatButton? RestoreButton { get; private set; }
@@ -397,6 +405,7 @@ internal sealed class NotesView : Grid
     // Model changes the session reports back come through the window's Changed hook; this redraws now as well, for actions here.
     private async Task Then(Task work)
     {
+        Failure = null;
         await work;
         Redraw();
     }
@@ -612,15 +621,11 @@ internal sealed class NotesView : Grid
     internal IReadOnlyList<MenuRow>? MenuShown { get; private set; }
 
     /// <summary>Where a right-click on the note's row lands (its middle, toward the right), in this view; null when its row isn't in view.</summary>
-    internal Point? RowPoint(long id)
-    {
-        foreach (var row in Descendants(_list).OfType<Border>())
-        {
-            if (row.Tag is long tag && tag == id && row.ActualWidth > 0)
-                return row.TranslatePoint(new Point(row.ActualWidth * 0.6, row.ActualHeight / 2), this);
-        }
-        return null;
-    }
+    internal Point? RowPoint(long id) =>
+        RowOf(id) is { } row ? row.TranslatePoint(new Point(row.ActualWidth * 0.6, row.ActualHeight / 2), this) : null;
+
+    /// <summary>The note's row in the list, while it's laid out; null otherwise.</summary>
+    internal Border? RowOf(long id) => Descendants(_list).OfType<Border>().FirstOrDefault(r => r.Tag is long tag && tag == id && r.ActualWidth > 0);
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
     {
@@ -694,11 +699,14 @@ internal sealed class NotesView : Grid
 
     private void AskDeleteFolder(SideRow row) => Ask($"Delete {row.Name}?", () => _ = DeleteFolderAsync(row.Place.Folder));
 
-    private async Task DeleteFolderAsync(long id)
+    internal async Task DeleteFolderAsync(long id)
     {
-        await _model.DeleteFolder(id);
+        Failure = await _model.DeleteFolder(id) ? null : "Delete failed";
         Redraw();
     }
+
+    /// <summary>An action that changed nothing ("Delete failed"), shown where the date goes until the next action.</summary>
+    internal string? Failure { get; private set; }
 
     internal FlatButton? AskConfirm { get; private set; }
 

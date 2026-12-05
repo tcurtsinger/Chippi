@@ -127,6 +127,7 @@ public sealed class ScreenTests
 
             // Where a right-click on the row puts it: the row of a note in the middle pane, not the editor.
             var target = rig.Session.State.Document!.Notes[3].Id;
+            rig.Settle(rig.View.Model.Select(target)); // a right-click selects its note, as NotesList does
             var at = rig.View.RowPoint(target);
             Assert.NotNull(at);
             Assert.InRange(at!.Value.X, 210, 510);
@@ -331,6 +332,53 @@ public sealed class ScreenTests
             rig.View.RestoreButton.Press();
             rig.Settle(rig.Session.FlushAsync());
             Assert.Contains(rig.Store.Saved.Notes, n => n.Id == 1 && n.Text == "Gone soon");
+        }
+        finally { WpfTestThread.Wait(rig.DisposeAsync().AsTask()); }
+    });
+
+    [Fact]
+    public void A_right_click_selects_its_note_before_the_menu_opens() => WpfTestThread.Run(() =>
+    {
+        var rig = Open();
+        try
+        {
+            var target = rig.Session.State.Document!.Notes[3].Id;
+            Assert.NotEqual(target, rig.View.Model.Selected!.Id);
+            var row = rig.View.RowOf(target)!;
+            row.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Right)
+                { RoutedEvent = UIElement.MouseRightButtonUpEvent });
+            rig.Settle(rig.Session.FlushAsync());
+            Assert.Equal(target, rig.View.Model.Selected!.Id);
+            Assert.Contains(rig.View.MenuShown!, r => r.Name == "Delete");
+            rig.View.MenuShown!.Single(r => r.Name == "Delete").Act();
+            rig.Settle(rig.Session.FlushAsync());
+            Assert.Contains(rig.Store.Saved.Deleted, n => n.Id == target);
+        }
+        finally { WpfTestThread.Wait(rig.DisposeAsync().AsTask()); }
+    });
+
+    [Fact]
+    public void A_folder_whose_notes_dont_all_fit_in_Recently_deleted_stays_with_its_notes_and_says_Delete_failed() => WpfTestThread.Run(() =>
+    {
+        var time = ModelTests.Noon();
+        var now = time.GetUtcNow();
+        var d = ScratchpadDocument.Empty().Edit("Outside").AddFolder(out var trip);
+        d = d.Add(ScratchpadSurface.Notes, trip, "Flights").Add(ScratchpadSurface.Notes, trip, "Hotel");
+        // One free slot in Recently deleted, two notes in the folder.
+        var full = Enumerable.Range(0, ScratchpadDocument.MaximumDeleted - 1)
+            .Select(i => new ScratchpadNote(1000 + i, "Old", "Old") { Created = now, Modified = now, DeletedAt = now }).ToArray();
+        d = (d with { Deleted = full }).Loaded(now);
+        Assert.Same(d, d.DeleteFolder(trip));
+        var rig = Open(d);
+        try
+        {
+            WpfTestThread.Wait(rig.View.DeleteFolderAsync(trip));
+            rig.Lay();
+            var doc = rig.Session.State.Document!;
+            Assert.Contains(doc.Folders, f => f.Id == trip);
+            Assert.Equal(2, doc.Notes.Count(n => n.Folder == trip));
+            Assert.Equal(ScratchpadDocument.MaximumDeleted - 1, doc.Deleted.Count);
+            Assert.True(rig.View.Says("Delete failed"));
         }
         finally { WpfTestThread.Wait(rig.DisposeAsync().AsTask()); }
     });

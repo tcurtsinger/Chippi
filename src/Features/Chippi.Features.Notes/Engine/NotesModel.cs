@@ -300,11 +300,15 @@ public sealed class NotesModel
 
     public Task RenameFolder(long id, string name) => Change(d => d.RenameFolder(id, name));
 
-    public async Task DeleteFolder(long id)
+    /// <summary>Deletes a folder, its notes to Recently deleted; false ("Delete failed") when they don't all fit, and nothing changes.</summary>
+    public async Task<bool> DeleteFolder(long id)
     {
+        await Change(d => d.DeleteFolder(id));
+        if (Document?.Folders.Any(f => f.Id == id) == true)
+            return false;
         if (Place == Place.In(id))
             Go(Place.All);
-        await Change(d => d.DeleteFolder(id));
+        return true;
     }
 
     /// <summary>Retry after "Save failed": writes again; on success the message goes.</summary>

@@ -125,6 +125,8 @@ internal sealed class NotesList : ItemsControl
         border.MouseLeftButtonUp += (_, _) => down = null;
         border.MouseRightButtonUp += (_, e) =>
         {
+            // The note the menu acts on is the selected one, so Delete's target is plain.
+            _owner.SelectRow(row.Id);
             _owner.ShowNoteMenu(row.Id, e.GetPosition(_owner));
             e.Handled = true;
         };

@@ -266,10 +266,16 @@ public sealed record ScratchpadDocument(long SelectedId, IReadOnlyList<Scratchpa
         return this with { Folders = Array.AsReadOnly(Folders.Select(f => f.Id == id ? f with { Name = trimmed } : f).ToArray()) };
     }
 
-    /// <summary>Removes a folder; its notes go to Recently deleted.</summary>
+    /// <summary>
+    /// Removes a folder; its notes go to Recently deleted. All or nothing: when they don't all fit there, the folder and every note in it
+    /// stay as they are (the same document).
+    /// </summary>
     public ScratchpadDocument DeleteFolder(long id)
     {
         if (!Folders.Any(f => f.Id == id))
+            return this;
+        int moving = Notes.Count(n => n.Folder == id && !string.IsNullOrWhiteSpace(n.Text));
+        if (Deleted.Count + moving > MaximumDeleted)
             return this;
         var document = this;
         foreach (var note in Notes.Where(n => n.Folder == id))
