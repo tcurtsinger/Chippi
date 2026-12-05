@@ -272,6 +272,7 @@ internal sealed class MenuBarController : IDisposable
 
     public IReadOnlyList<BarMenuItem> ChippiMenu(FrameworkElement anchor) => Opening(
     [
+        .. (Shell.Ask is { } ask ? new[] { new BarMenuItem("Ask Chippi") { Hint = Shell.AskKeys(), Run = ask }, BarMenuItem.Separator } : []),
         new BarMenuItem("About this PC") { Run = () => Open("ms-settings:about") },
         new BarMenuItem("Chippi settings") { Run = () => Shell.Context.OpenSettings(null) },
         new BarMenuItem("Force Quit…") { Hint = Shell.ForceQuitKeys(), Run = Shell.ForceQuit },

@@ -104,6 +104,21 @@ public sealed record MacDesktopSettings
     /// <summary>Launchpad's shortcut; none until the user sets one.</summary>
     public Chippi.Core.Shortcuts.KeyShortcut? LaunchpadShortcut { get; init; }
 
+    /// <summary>The Assistant's shortcut (hold to talk, tap to type); none until the user sets one.</summary>
+    public Chippi.Core.Shortcuts.KeyShortcut? AssistantShortcut { get; init; }
+
+    /// <summary>The Assistant may propose Chippi's own actions (each runs only on its button).</summary>
+    public bool AssistantActions { get; init; } = true;
+
+    /// <summary>Speak answers: when asked by voice (true) or never.</summary>
+    public bool AssistantSpeaks { get; init; } = true;
+
+    /// <summary>Windows' voice for spoken answers, by name; null for Windows' default.</summary>
+    public string? AssistantVoice { get; init; }
+
+    /// <summary>Voice in's language tag ("en-US"); null for Windows' speech language.</summary>
+    public string? AssistantLanguage { get; init; }
+
     /// <summary>Mission Control's shortcut; none until the user sets one.</summary>
     public Chippi.Core.Shortcuts.KeyShortcut? MissionShortcut { get; init; }
 
@@ -199,6 +214,8 @@ public sealed record MacDesktopSettings
         && LaunchpadTile == other.LaunchpadTile && Equals(LaunchpadShortcut, other.LaunchpadShortcut)
         && Equals(MissionShortcut, other.MissionShortcut) && Equals(ForceQuitShortcut, other.ForceQuitShortcut) && MissionDesktops == other.MissionDesktops && CornerDelay == other.CornerDelay
         && CornerCtrl == other.CornerCtrl
+        && Equals(AssistantShortcut, other.AssistantShortcut) && AssistantActions == other.AssistantActions && AssistantSpeaks == other.AssistantSpeaks
+        && AssistantVoice == other.AssistantVoice && AssistantLanguage == other.AssistantLanguage
         && (HotCorners ?? new Dictionary<string, CornerSet>()).OrderBy(p => p.Key, StringComparer.Ordinal).SequenceEqual((other.HotCorners ?? new Dictionary<string, CornerSet>()).OrderBy(p => p.Key, StringComparer.Ordinal));
 
     public override int GetHashCode() => HashCode.Combine(Style, MenuBar, Dock, Island, DockHide, DockPosition, MagnifiedSize, Pins?.Count);
