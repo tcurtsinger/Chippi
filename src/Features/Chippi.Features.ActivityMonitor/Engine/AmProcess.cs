@@ -7,7 +7,11 @@ public enum AmTab { Cpu, Memory, Io, Network, Gpu }
 
 public enum AmFilter { All, Mine, Apps, NotResponding }
 
-public enum AmColumn { Name, Cpu, CpuTime, Threads, Memory, Handles, Reads, Writes, ReadRate, WriteRate, Connections, Gpu, GpuMemory, Pid, User }
+// New columns go at the end: saved settings hold them by number.
+public enum AmColumn { Name, Cpu, CpuTime, Threads, Memory, Handles, Reads, Writes, ReadRate, WriteRate, Connections, Gpu, GpuMemory, Pid, User, Private, GpuEngine, Protocol, Local, Remote, State }
+
+/// <summary>One open TCP or UDP connection of a process, as the Network tab shows it.</summary>
+public sealed record AmConnection(string Protocol, string Local, string Remote, string State);
 
 /// <summary>
 /// One process as one poll read it. A process Windows won't open still has its numbers; only <see cref="Path"/>,
@@ -23,8 +27,11 @@ public sealed record AmProcess(int Pid, long StartTime, int ParentPid, string Ex
     public double? Cpu { get; init; }
     public TimeSpan CpuTime { get; init; }
 
-    /// <summary>The private working set, in bytes.</summary>
+    /// <summary>The working set, in bytes.</summary>
     public ulong Memory { get; init; }
+
+    /// <summary>The private working set, in bytes: the memory Task Manager shows.</summary>
+    public ulong Private { get; init; }
     public int Threads { get; init; }
     public int Handles { get; init; }
 
@@ -39,9 +46,15 @@ public sealed record AmProcess(int Pid, long StartTime, int ParentPid, string Ex
     /// <summary>Its open TCP and UDP connections.</summary>
     public int Connections { get; init; }
 
+    /// <summary>Where it's connected: one entry per connection.</summary>
+    public IReadOnlyList<AmConnection> Endpoints { get; init; } = [];
+
     /// <summary>Its busiest GPU engine's load (percent), or null on a GPU without counters.</summary>
     public double? Gpu { get; init; }
     public ulong? GpuMemory { get; init; }
+
+    /// <summary>The kind of its busiest GPU engine ("3D", "VideoDecode"); null without counters or GPU use.</summary>
+    public string? GpuEngine { get; init; }
 
     /// <summary>Runs as admin, or Windows won't say: it ends only through the admin helper.</summary>
     public bool Admin { get; init; }

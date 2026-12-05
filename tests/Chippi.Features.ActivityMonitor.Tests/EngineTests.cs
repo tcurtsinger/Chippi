@@ -227,6 +227,124 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public void A_selection_that_search_or_the_filter_hides_is_dropped()
+    {
+        var pc = new FakePc { Processes = Fixture() };
+        var model = new AmModel(pc);
+        model.Refresh();
+        model.Select(pc.Processes.Single(p => p.Pid == 20)); // Code.exe
+        Assert.True(model.CanEnd);
+        model.SetSearch("edge");
+        Assert.Null(model.Selected);
+        Assert.False(model.CanEnd);
+        Assert.Null(model.PlanEnd(tree: false));
+        model.SetSearch("");
+        model.Select(pc.Processes.Single(p => p.Pid == 20));
+        model.SetFilter(AmFilter.NotResponding);
+        Assert.Null(model.Selected);
+        Assert.False(model.CanEnd);
+        model.SetFilter(AmFilter.All);
+        Assert.Null(model.Selected); // it doesn't come back by itself
+    }
+
+    [Fact]
+    public async Task Chippi_itself_never_ends_alone_or_in_a_tree()
+    {
+        var pc = new FakePc { Processes = Fixture() };
+        var helper = new FakeHelper();
+        var model = new AmModel(pc, () => helper, self: 11); // stands in for Chippi: a child of Edge (10)
+        model.Refresh();
+        model.Select(pc.Processes.Single(p => p.Pid == 11));
+        Assert.False(model.CanEnd);
+        Assert.Null(model.PlanEnd(tree: false));
+        model.Select(pc.Processes.Single(p => p.Pid == 10));
+        Assert.True(model.CanEnd);
+        Assert.False(model.CanEndTree); // Chippi is in its tree
+        Assert.Null(model.PlanEnd(tree: true));
+        // A plan made elsewhere still skips it.
+        await model.EndAsync(AmRules.EndTree(pc.Processes.Single(p => p.Pid == 10), pc.Processes));
+        Assert.DoesNotContain(pc.Ended, e => e.Pid == 11);
+        await model.EndAsync(new AmEndPlan(P(11, "Chippi.exe", start: 110, parent: 10) with { Admin = true }, [P(11, "Chippi.exe", start: 110, parent: 10) with { Admin = true }]));
+        Assert.Empty(helper.Ended);
+    }
+
+    private sealed class SlowPc : IActivityPc
+    {
+        private int _inside;
+        public List<AmProcess> Processes { get; } = Fixture();
+        public ManualResetEventSlim Hold { get; } = new(true);
+        public ManualResetEventSlim Entered { get; } = new(false);
+        public int Reads, MostAtOnce;
+
+        public AmSnapshot Read()
+        {
+            int now = Interlocked.Increment(ref _inside);
+            MostAtOnce = Math.Max(MostAtOnce, now);
+            Interlocked.Increment(ref Reads);
+            Entered.Set();
+            Hold.Wait(TimeSpan.FromSeconds(10));
+            List<AmProcess> copy;
+            lock (Processes)
+                copy = [.. Processes];
+            Interlocked.Decrement(ref _inside);
+            return new(copy, new(), DateTimeOffset.Now);
+        }
+
+        public AmEndOutcome End(int pid, long startTime)
+        {
+            lock (Processes)
+                Processes.RemoveAll(p => p.Pid == pid && p.StartTime == startTime);
+            return AmEndOutcome.Done;
+        }
+    }
+
+    [Fact]
+    public async Task End_during_a_slow_poll_reads_after_it_and_never_alongside_even_from_a_second_window()
+    {
+        var pc = new SlowPc();
+        var model = new AmModel(pc);
+        model.Refresh();
+        model.Select(model.Last.Processes.Single(p => p.Pid == 20));
+        var plan = model.PlanEnd(tree: false)!;
+        pc.Hold.Reset();
+        pc.Entered.Reset();
+        var poll = model.RefreshAsync();
+        Assert.True(pc.Entered.Wait(TimeSpan.FromSeconds(10)));
+        var reopened = new AmModel(pc); // a closed and reopened window on the same reader
+        var end = model.EndAsync(plan);
+        var other = reopened.RefreshAsync();
+        await Task.Delay(50);
+        pc.Hold.Set();
+        await Task.WhenAll(poll, end, other);
+        Assert.Equal(1, pc.MostAtOnce);
+        Assert.Equal(4, pc.Reads);
+        Assert.DoesNotContain(model.Last.Processes, p => p.Pid == 20); // the list after End is read after it
+    }
+
+    [Fact]
+    public void Network_lists_each_connection_and_io_starts_by_read_rate()
+    {
+        var pc = new FakePc { Processes = Fixture() };
+        var conn = new AmConnection("TCP", "127.0.0.1:5000", "20.42.65.9:443", "Established");
+        pc.Processes[0] = pc.Processes[0] with { Connections = 2, Endpoints = [conn, conn with { Remote = "20.42.65.10:443" }] };
+        pc.Processes[4] = pc.Processes[4] with { Connections = 1, Endpoints = [new("UDP", "0.0.0.0:5353", "—", "—")] };
+        var model = new AmModel(pc);
+        model.Refresh();
+        model.SetTab(AmTab.Network);
+        Assert.Equal(AmColumn.Connections, model.SortBy);
+        Assert.Equal(3, model.Rows.Count); // processes without connections have no row
+        Assert.Equal([10, 10, 20], model.Rows.Select(r => r.Process.Pid));
+        model.Sort(AmColumn.Protocol);
+        Assert.True(model.Ascending);
+        Assert.Equal("TCP", model.Rows[0].Connection!.Protocol);
+        model.SetTab(AmTab.Io);
+        Assert.Equal(AmColumn.ReadRate, model.SortBy);
+        model.SetTab(AmTab.Memory);
+        Assert.Equal([AmColumn.Memory, AmColumn.Private, AmColumn.Threads, AmColumn.Pid, AmColumn.User], AmRules.Columns(AmTab.Memory));
+        Assert.Contains(AmColumn.GpuEngine, AmRules.Columns(AmTab.Gpu));
+    }
+
+    [Fact]
     public void Numbers_read_as_the_table_shows_them()
     {
         Assert.Equal("—", AmRules.Bytes(null));

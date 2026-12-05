@@ -34,8 +34,17 @@ public sealed class ScreenTests
             Cpu = cpu, CpuTime = TimeSpan.Parse(time, CultureInfo.InvariantCulture), Threads = threads, Handles = threads * 31, Memory = memory, User = user,
             Mine = user == "travis", Protected = user != "travis", Path = $@"C:\Program Files\{exe}",
             Reads = (ulong)threads * 3_000_000, Writes = (ulong)threads * 1_000_000, ReadRate = cpu * 12_000, WriteRate = cpu * 5_000,
-            Connections = threads / 4, Gpu = exe == "dwm.exe" ? 7.2 : exe == "msedge.exe" ? 3.1 : 0, GpuMemory = exe == "msedge.exe" ? 312_000_000UL : null,
+            Private = memory / 10 * 7, Connections = threads / 12, Endpoints = Endpoints(pid, threads / 12),
+            Gpu = exe == "dwm.exe" ? 7.2 : exe == "msedge.exe" ? 3.1 : 0, GpuMemory = exe == "msedge.exe" ? 312_000_000UL : null,
+            GpuEngine = exe is "dwm.exe" or "msedge.exe" ? "3D" : null,
         };
+
+    private static AmConnection[] Endpoints(int pid, int count) =>
+    [
+        .. Enumerable.Range(0, count).Select(i => (pid + i) % 3 == 0
+            ? new AmConnection("UDP", $"0.0.0.0:{5000 + (pid + i * 7) % 4000}", "—", "—")
+            : new AmConnection("TCP", $"192.168.1.20:{50000 + (pid + i * 13) % 9000}", $"20.42.65.{(pid + i) % 250}:443", i % 4 == 3 ? "Time wait" : "Established")),
+    ];
 
     private const ulong MB = 1024 * 1024;
 
@@ -110,27 +119,65 @@ public sealed class ScreenTests
         public string? CommandLine(int pid, long startTime) => $"\"C:\\Program Files\\{Processes.First(p => p.Pid == pid).Exe}\" --type=renderer";
     }
 
-    private static (AmModel Model, AmView View, Pc Pc) Build(int polls = 30)
+    private static (AmModel Model, AmView View, Pc Pc) Build(int polls = 30, bool realIcons = false)
     {
         var pc = new Pc();
         var model = new AmModel(pc);
         for (int i = 0; i < polls; i++)
             model.Refresh();
-        var view = new AmView(model, AmPalette.For(Light), icon: Icon) { Width = Width, Height = Height, CommandLine = p => pc.CommandLine(p.Pid, p.StartTime) };
+        var view = new AmView(model, AmPalette.For(Light), icon: realIcons ? RealIcon : Icon) { Width = Width, Height = Height, CommandLine = p => pc.CommandLine(p.Pid, p.StartTime) };
         Settle(view);
         return (model, view, pc);
     }
 
-    /// <summary>Stands in for Windows' icon reader: a tile in a color of the program's own.</summary>
-    private static Task<ImageSource?> Icon(string path, int pixels)
+    /// <summary>The tests' icons: none, so the rows lay out without Windows' icon reader.</summary>
+    private static Task<ImageSource?> Icon(string path, int pixels) => Task.FromResult<ImageSource?>(null);
+
+    /// <summary>
+    /// The shots' icons: this PC's own programs' real icons, read-only, where the fixture's app is installed here (Windows' icon reader,
+    /// as the window uses). An app not installed here shows no icon; <c>activity-icons.txt</c> lists which came from where.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> Real = new(StringComparer.OrdinalIgnoreCase)
     {
-        uint hash = (uint)StringComparer.OrdinalIgnoreCase.GetHashCode(path);
-        var color = Color.FromRgb((byte)(80 + hash % 150), (byte)(80 + (hash >> 8) % 150), (byte)(80 + (hash >> 16) % 150));
-        var drawing = new GeometryDrawing(new SolidColorBrush(color), null, new RectangleGeometry(new Rect(0, 0, 16, 16), 4, 4));
-        var image = new DrawingImage(drawing);
-        image.Freeze();
-        return Task.FromResult<ImageSource?>(image);
+        ["msedge.exe"] = [@"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", @"C:\Program Files\Microsoft\Edge\Application\msedge.exe"],
+        ["Code.exe"] = [Environment.ExpandEnvironmentVariables(@"%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe"), @"C:\Program Files\Microsoft VS Code\Code.exe"],
+        ["ms-teams.exe"] = [@"shell:AppsFolder\MSTeams_8wekyb3d8bbwe!MSTeams"],
+        ["Spotify.exe"] = [Environment.ExpandEnvironmentVariables(@"%APPDATA%\Spotify\Spotify.exe"), @"shell:AppsFolder\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"],
+        ["Notepad.exe"] = [@"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", @"C:\Windows\System32\notepad.exe"],
+        ["explorer.exe"] = [@"C:\Windows\explorer.exe"],
+        ["7zFM.exe"] = [@"C:\Program Files\7-Zip\7zFM.exe"],
+        ["Photos.exe"] = [@"shell:AppsFolder\Microsoft.Windows.Photos_8wekyb3d8bbwe!App"],
+    };
+
+    private static readonly Dictionary<string, ImageSource?> RealIcons = new(StringComparer.OrdinalIgnoreCase);
+
+    private static List<string> ReadRealIcons()
+    {
+        var lines = new List<string>();
+        foreach (var (exe, candidates) in Real)
+        {
+            ImageSource? found = null;
+            foreach (var candidate in candidates)
+            {
+                if (!candidate.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) && !File.Exists(candidate))
+                    continue;
+                var load = AppIcon.LoadFittedAsync(candidate, 32);
+                WpfTestThread.Wait(load);
+                found = load.Result;
+                if (found is not null)
+                {
+                    lines.Add($"{exe}: {candidate}");
+                    break;
+                }
+            }
+            if (found is null)
+                lines.Add($"{exe}: not installed here, no icon");
+            RealIcons[exe] = found;
+        }
+        return lines;
     }
+
+    private static Task<ImageSource?> RealIcon(string path, int pixels) => Task.FromResult(RealIcons.GetValueOrDefault(Path.GetFileName(path)));
 
     private static void Settle(FrameworkElement element)
     {
@@ -165,24 +212,32 @@ public sealed class ScreenTests
         Assert.Contains("% CPU ▾", texts);
         Assert.Contains("CPU time", texts);
         Assert.Contains("Activity Monitor", texts);
-        Assert.Contains("All processes", texts);
+        Assert.Single(texts, t => t == "All processes"); // the filter's, and no label under the title
         Assert.Equal("msedge.exe", Texts(Rows(view)[0])[0]); // the busiest first
         Assert.True(Rows(view).Length >= 18, $"{Rows(view).Length} rows in view");
         model.SetTab(AmTab.Memory);
         Settle(view);
         Assert.Contains("Memory ▾", Texts(view));
         Assert.Contains("Cached", Texts(view));
+        Assert.Contains("Private", Texts(view));
+        Assert.DoesNotContain("Handles", Texts(view).Take(40));
         model.SetTab(AmTab.Network);
         Settle(view);
         Assert.Contains("Connections ▾", Texts(view));
         Assert.Contains("All adapters", Texts(view));
+        var first = Texts(Rows(view)[0]);
+        Assert.Equal("System", first[0]); // 25 connections, the most
+        Assert.Contains(first, t => t is "TCP" or "UDP");
+        Assert.Contains(first, t => t is "Established" or "Time wait" or "—");
         model.SetTab(AmTab.Io);
         Settle(view);
-        Assert.Contains("Read/s", Texts(view));
+        Assert.Contains("Read/s ▾", Texts(view));
         Assert.Contains("Busiest", Texts(view));
         model.SetTab(AmTab.Gpu);
         Settle(view);
         Assert.Contains("% GPU ▾", Texts(view));
+        Assert.Contains("Engine", Texts(view));
+        Assert.Contains("3D", Texts(Rows(view)[0]));
         Assert.Contains("2,150 MB / 16.0 GB", Texts(view));
         // A sort by name: A to Z, marked.
         model.Sort(AmColumn.Name);
@@ -256,6 +311,57 @@ public sealed class ScreenTests
         Assert.DoesNotContain(pc.Ended, e => e.Pid == 4037);
     });
 
+    /// <summary>A key going down on <paramref name="target"/> as Windows routes it: the tunnel from the view, then, unless handled, the bubble.</summary>
+    private static void Press(System.Windows.Interop.HwndSource source, UIElement target, System.Windows.Input.Key key)
+    {
+        var preview = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+        target.RaiseEvent(preview);
+        if (!preview.Handled)
+            target.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = System.Windows.Input.Keyboard.KeyDownEvent });
+    }
+
+    private static void Release(System.Windows.Interop.HwndSource source, UIElement target, System.Windows.Input.Key key) =>
+        target.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyUpEvent });
+
+    [Fact]
+    public void Enter_presses_cancel_first_a_held_enter_presses_nothing_and_end_ends_exactly_one() => WpfTestThread.Run(() =>
+    {
+        var (model, view, pc) = Build();
+        // An invisible source, so keys route as on a window; nothing shows or takes the foreground.
+        using var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("activity-test") { Width = 1, Height = 1, WindowStyle = 0 }) { RootVisual = view };
+        Settle(view);
+        model.Select(model.Rows.First(r => r.Process.Exe == "Code.exe").Process);
+
+        // Enter on the question: Cancel has the keyboard, so it cancels.
+        view.AskEnd(tree: false);
+        Assert.Same(view.CancelButton, System.Windows.Input.FocusManager.GetFocusedElement(view));
+        Press(source, view.CancelButton!, System.Windows.Input.Key.Enter);
+        Release(source, view, System.Windows.Input.Key.Enter);
+        Assert.Null(view.Asking);
+        Assert.Empty(pc.Ended);
+
+        // An Enter still down when the question opens: its repeats press neither button.
+        Press(source, view, System.Windows.Input.Key.Enter);
+        view.AskEnd(tree: false);
+        for (int i = 0; i < 20; i++)
+        {
+            Press(source, view.EndButton!, System.Windows.Input.Key.Enter);
+            Press(source, view.CancelButton!, System.Windows.Input.Key.Enter);
+        }
+        Assert.NotNull(view.Asking);
+        Assert.Empty(pc.Ended);
+
+        // Once it's up, End pressed on purpose ends exactly that one process.
+        Release(source, view, System.Windows.Input.Key.Enter);
+        var end = view.EndButton!;
+        end.Focus();
+        Press(source, end, System.Windows.Input.Key.Enter); // a fresh press on End
+        Release(source, view, System.Windows.Input.Key.Enter);
+        for (int i = 0; i < 5; i++)
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+        Assert.Equal([4037], pc.Ended.Select(e => e.Pid));
+    });
+
     [Fact]
     public void Info_shows_the_process_and_its_command_line() => WpfTestThread.Run(() =>
     {
@@ -291,7 +397,7 @@ public sealed class ScreenTests
         Settle(view);
         int edge = model.Rows.ToList().FindIndex(r => r.Process.Pid == 4000);
         Assert.Equal(1, model.Rows[edge + 1].Depth);
-        Assert.Contains("All processes, tree", Texts(view));
+        Assert.Equal("msedge.exe", Texts(Rows(view)[edge + 1])[0]);
     });
 
     [Fact]
@@ -315,16 +421,17 @@ public sealed class ScreenTests
         string theme = WpfTestThread.ShotsTheme.ToLowerInvariant();
         WpfTestThread.Run(() =>
         {
+            File.WriteAllLines(Path.Combine(output, "activity-icons.txt"), ReadRealIcons());
             foreach (var tab in Enum.GetValues<AmTab>())
             {
-                var (model, view, _) = Build();
+                var (model, view, _) = Build(realIcons: true);
                 model.SetTab(tab);
                 for (int i = 0; i < 30; i++)
                     model.Refresh();
                 Save(Desktop(view), Path.Combine(output, $"activity-{tab.ToString().ToLowerInvariant()}-{theme}.png"));
             }
             {
-                var (model, view, _) = Build();
+                var (model, view, _) = Build(realIcons: true);
                 model.Select(model.Rows.First(r => r.Process.Exe == "ms-teams.exe").Process);
                 Save(Desktop(view), Path.Combine(output, $"activity-selected-{theme}.png"));
                 model.Select(model.Rows.First(r => r.Process.Pid == 4000).Process);

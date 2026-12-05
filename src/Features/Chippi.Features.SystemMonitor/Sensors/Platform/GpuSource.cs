@@ -62,7 +62,8 @@ internal sealed class GpuSource : IGpuSource
                 fanRpm,
                 fanPercent,
                 c.Processes,
-                memory?[i]));
+                memory?[i],
+                c.Engines));
         }
         return readings;
     }
@@ -121,6 +122,24 @@ internal sealed class GpuSource : IGpuSource
         public double? Load;
         public ulong? Dedicated, Shared;
         public Dictionary<int, double>? Processes;
+        public Dictionary<int, string>? Engines;
+    }
+
+    // Engine kinds ("3D", "Copy"), kept once each: a poll reads hundreds of instance names.
+    private readonly Dictionary<string, string> _kinds = new(StringComparer.Ordinal);
+    private readonly Dictionary<(int Adapter, int Pid, int Phys, int Engine), string> _processKinds = [];
+
+    private string Kind(ReadOnlySpan<char> name)
+    {
+        int at = name.IndexOf("_engtype_", StringComparison.Ordinal);
+        var kind = at < 0 ? "" : name[(at + 9)..];
+        var lookup = _kinds.GetAlternateLookup<ReadOnlySpan<char>>();
+        if (!lookup.TryGetValue(kind, out var known))
+        {
+            known = kind.ToString();
+            _kinds[known] = known;
+        }
+        return known;
     }
 
     private Counters[] ReadLoad(bool processes)
@@ -143,6 +162,7 @@ internal sealed class GpuSource : IGpuSource
         // Task Manager's GPU column shows it.
         _engines.Clear();
         _processEngines.Clear();
+        _processKinds.Clear();
         if (rates)
         {
             foreach (var instance in _load.Instances(_engine))
@@ -154,17 +174,28 @@ internal sealed class GpuSource : IGpuSource
                     continue;
                 CollectionsMarshal.GetValueRefOrAddDefault(_engines, (adapter, phys, engine), out _) += value;
                 if (processes && pid > 0)
+                {
                     CollectionsMarshal.GetValueRefOrAddDefault(_processEngines, (adapter, pid, phys, engine), out _) += value;
+                    _processKinds[(adapter, pid, phys, engine)] = Kind(instance.Name);
+                }
             }
             for (int a = 0; a < result.Length; a++)
+            {
                 result[a].Processes = processes ? [] : null;
+                result[a].Engines = processes ? [] : null;
+            }
         }
         foreach (var ((adapter, _, _), sum) in _engines)
             result[adapter].Load = Math.Min(Math.Max(result[adapter].Load ?? 0, sum), 100);
-        foreach (var ((adapter, pid, _, _), sum) in _processEngines)
+        foreach (var (key, sum) in _processEngines)
         {
-            var loads = result[adapter].Processes!;
-            loads[pid] = Math.Min(Math.Max(loads.GetValueOrDefault(pid), sum), 100);
+            var loads = result[key.Adapter].Processes!;
+            if (!loads.TryGetValue(key.Pid, out double best) || sum > best)
+            {
+                loads[key.Pid] = Math.Min(sum, 100);
+                if (sum > 0 && _processKinds.TryGetValue(key, out var kind) && kind.Length > 0)
+                    result[key.Adapter].Engines![key.Pid] = kind;
+            }
         }
 
         var dedicated = Memory(_dedicated);

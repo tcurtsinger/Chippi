@@ -26,6 +26,7 @@ public sealed record MemoryReading(ulong UsedBytes, ulong TotalBytes, ulong Comm
 /// <param name="FanRpm">Measured fan speed (D3DKMT); null when stopped or not reported, which drivers report alike as 0.</param>
 /// <param name="FanPercent">NVIDIA's intended fan speed (NVML), a percentage, never RPM.</param>
 /// <param name="ProcessLoads">Each process's busiest engine on this GPU, by process ID; read with the load.</param>
+/// <param name="ProcessEngines">The kind of each process's busiest engine on this GPU ("3D", "VideoDecode"), by process ID; read with its load.</param>
 /// <param name="ProcessMemory">Each process's dedicated GPU memory on this GPU, by process ID; read only when asked for.</param>
 public sealed record GpuReading(
     string Id,
@@ -38,7 +39,8 @@ public sealed record GpuReading(
     uint? FanRpm = null,
     uint? FanPercent = null,
     IReadOnlyDictionary<int, double>? ProcessLoads = null,
-    IReadOnlyDictionary<int, ulong>? ProcessMemory = null);
+    IReadOnlyDictionary<int, ulong>? ProcessMemory = null,
+    IReadOnlyDictionary<int, string>? ProcessEngines = null);
 
 /// <summary>A real network adapter (hardware, not a filter-driver copy).</summary>
 /// <param name="Id">InterfaceGuid.</param>
@@ -97,6 +99,9 @@ public sealed record ProcessReading(int Id, string App, string Name, string? Pat
     /// <summary>Bytes read and written since it started: files, pipes and devices alike (disk-only figures need admin).</summary>
     public ulong ReadBytes { get; init; }
     public ulong WriteBytes { get; init; }
+
+    /// <summary>Its whole working set, shared pages included.</summary>
+    public ulong WorkingSetBytes { get; init; }
 }
 
 /// <summary>How a reading in a snapshot came out.</summary>

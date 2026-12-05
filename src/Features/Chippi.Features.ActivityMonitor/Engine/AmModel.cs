@@ -10,8 +10,15 @@ namespace Chippi.Features.ActivityMonitor.Engine;
 /// The window's state over one <see cref="IActivityPc"/>: the last poll, the tab, sort, filter, search and tree, the selection (kept by PID
 /// and start time across polls), the footer's 60 s graph, and End. Polls only when told (the window polls while it shows). Tested.
 /// </summary>
-public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null)
+public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null, int? self = null)
 {
+    // One read at a time on a reader, for its whole life: a window's poll, End's read after it, and the next window's.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IActivityPc, SemaphoreSlim> Gates = new();
+    private readonly SemaphoreSlim _gate = Gates.GetValue(pc, _ => new SemaphoreSlim(1, 1));
+
+    /// <summary>Chippi's own process: never ended from here, alone or in a tree (it would leave the taskbar hidden).</summary>
+    private readonly int _self = self ?? Environment.ProcessId;
+
     private readonly Queue<double?> _graph = new(), _graph2 = new();
     private AmSnapshot _last = new([], new(), DateTimeOffset.MinValue);
     private AmTab _tab = AmTab.Cpu;
@@ -51,12 +58,14 @@ public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null)
     public void Refresh()
     {
         AmSnapshot snapshot;
+        _gate.Wait();
         try { snapshot = pc.Read(); }
         catch (Exception ex)
         {
             Log.Warn("Activity Monitor: reading processes failed", ex);
             return;
         }
+        finally { _gate.Release(); }
         Apply(snapshot);
     }
 
@@ -68,18 +77,23 @@ public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null)
         if (_reading)
             return;
         _reading = true;
-        try
-        {
-            AmSnapshot snapshot;
-            try { snapshot = await Task.Run(pc.Read); }
-            catch (Exception ex)
-            {
-                Log.Warn("Activity Monitor: reading processes failed", ex);
-                return;
-            }
-            Apply(snapshot);
-        }
+        try { await ReadNowAsync(); }
         finally { _reading = false; }
+    }
+
+    /// <summary>A read that waits its turn behind any other on this reader, then applies.</summary>
+    private async Task ReadNowAsync()
+    {
+        AmSnapshot snapshot;
+        await _gate.WaitAsync();
+        try { snapshot = await Task.Run(pc.Read); }
+        catch (Exception ex)
+        {
+            Log.Warn("Activity Monitor: reading processes failed", ex);
+            return;
+        }
+        finally { _gate.Release(); }
+        Apply(snapshot);
     }
 
     /// <summary>A poll read elsewhere (the module's read before the window opens).</summary>
@@ -138,7 +152,7 @@ public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null)
         else
         {
             SortBy = column;
-            Ascending = column is AmColumn.Name or AmColumn.User;
+            Ascending = AmRules.IsText(column);
         }
         Rebuild();
     }
@@ -179,18 +193,25 @@ public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null)
 
     private void Rebuild()
     {
-        var sorted = AmRules.Sort(AmRules.Filter(_last.Processes, Filter, Search), SortBy, Ascending);
-        Rows = TreeView ? AmRules.Tree(sorted) : [.. sorted.Select(p => new AmRow(p))];
+        var shown = AmRules.Filter(_last.Processes, Filter, Search);
+        if (_tab == AmTab.Network)
+            Rows = AmRules.Connections(shown, SortBy, Ascending);
+        else
+        {
+            var sorted = AmRules.Sort(shown, SortBy, Ascending);
+            Rows = TreeView ? AmRules.Tree(sorted) : [.. sorted.Select(p => new AmRow(p))];
+        }
+        // The selection lasts only while a row shows it: a search or filter that hides it leaves nothing for End to aim at.
         if (Selected is { } was)
-            Selected = _last.Processes.FirstOrDefault(p => p.Pid == was.Pid && p.StartTime == was.StartTime);
+            Selected = Rows.FirstOrDefault(r => r.Process.Pid == was.Pid && r.Process.StartTime == was.StartTime)?.Process;
         Changed?.Invoke();
     }
 
     /// <summary>End is on: something selected that Windows lets end.</summary>
-    public bool CanEnd => Selected is { } p && AmRules.CanEnd(p);
+    public bool CanEnd => Selected is { } p && AmRules.CanEnd(p) && p.Pid != _self;
 
     /// <summary>Shift+End is on: the selection's whole tree can end without the helper.</summary>
-    public bool CanEndTree => Selected is { } p && AmRules.CanEndTree(p, _last.Processes);
+    public bool CanEndTree => Selected is { } p && AmRules.CanEndTree(p, _last.Processes) && AmRules.EndTree(p, _last.Processes).Order.All(x => x.Pid != _self);
 
     /// <summary>What End (or Shift+End) would end now, counted as the question opens; null when it's off.</summary>
     public AmEndPlan? PlanEnd(bool tree)
@@ -212,7 +233,7 @@ public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null)
         bool failed = false;
         if (plan.ThroughHelper)
         {
-            if (admin?.Invoke() is not { } helper || plan.Root.Path is not { } path)
+            if (plan.Root.Pid == _self || admin?.Invoke() is not { } helper || plan.Root.Path is not { } path)
             {
                 Status = "Needs admin";
                 Changed?.Invoke();
@@ -239,7 +260,7 @@ public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null)
         {
             foreach (var p in plan.Order)
             {
-                if (p.Admin || p.Protected)
+                if (p.Admin || p.Protected || p.Pid == _self)
                 {
                     failed = true;
                     continue;
@@ -255,7 +276,7 @@ public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null)
             }
             Status = failed ? "End failed" : "";
         }
-        Refresh();
+        await ReadNowAsync();
         Changed?.Invoke();
     }
 }

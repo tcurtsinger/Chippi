@@ -44,6 +44,10 @@ internal sealed class AmView : Grid
     private readonly Grid _overlay = new();
     private readonly LucideIcon _maximizeGlyph;
     private AmEndPlan? _asking;
+
+    // Enter is down (seen going down, not yet up); and it was when the question opened, so its repeats never press a button there.
+    private bool _enterDown, _enterHeld;
+    private FlatButton? _cancel, _confirm;
     private AmTab _shownTab;
     private int _shownCount = -1;
 
@@ -70,6 +74,7 @@ internal sealed class AmView : Grid
         var title = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
         title.Children.Add(Parts.Text("Activity Monitor", 14, palette.Text, FontWeights.SemiBold));
         _subtitle = Parts.Text("", 11, palette.Text2);
+        _subtitle.Visibility = Visibility.Collapsed; // only a failure shows here: the filter names itself
         title.Children.Add(_subtitle);
         toolbar.Children.Add(title);
         _end = Chrome(Parts.Button(Parts.Icon(Parts.End, 16, palette.Text2), "End", 32, 28, 7, palette.Hover, () => AskEnd(Shift)));
@@ -195,7 +200,13 @@ internal sealed class AmView : Grid
         Children.Add(_overlay);
 
         _model.Changed += Redraw;
+        FocusManager.SetIsFocusScope(this, true);
         PreviewKeyDown += OnKey;
+        PreviewKeyUp += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+                _enterDown = _enterHeld = false;
+        };
         BuildHeader();
         Redraw();
     }
@@ -270,6 +281,12 @@ internal sealed class AmView : Grid
         AmColumn.Gpu => "% GPU",
         AmColumn.GpuMemory => "GPU memory",
         AmColumn.Pid => "PID",
+        AmColumn.Private => "Private",
+        AmColumn.GpuEngine => "Engine",
+        AmColumn.Protocol => "Protocol",
+        AmColumn.Local => "Local",
+        AmColumn.Remote => "Remote",
+        AmColumn.State => "State",
         _ => "User",
     };
 
@@ -277,6 +294,12 @@ internal sealed class AmView : Grid
     {
         AmColumn.Cpu or AmColumn.Gpu or AmColumn.Threads or AmColumn.Pid => 80,
         AmColumn.User => 150,
+        AmColumn.GpuMemory => 130,
+        AmColumn.GpuEngine => 110,
+        AmColumn.Protocol => 90,
+        AmColumn.Local => 190,
+        AmColumn.Remote => 210,
+        AmColumn.State => 120,
         AmColumn.Connections => 110,
         _ => 100,
     };
@@ -288,6 +311,14 @@ internal sealed class AmView : Grid
     public IReadOnlyList<AmColumn> Columns => [AmColumn.Name, .. AmRules.Columns(_model.Tab)];
 
     /// <summary>The cell's text, as the table shows it.</summary>
+    public static string Cell(AmRow row, AmColumn column) => column switch
+    {
+        AmColumn.Private => AmRules.Bytes(row.Process.Private),
+        AmColumn.GpuEngine => row.Process.GpuEngine ?? "—",
+        AmColumn.Protocol or AmColumn.Local or AmColumn.Remote or AmColumn.State => AmRules.Text(row, column) ?? "—",
+        _ => Cell(row.Process, column),
+    };
+
     public static string Cell(AmProcess p, AmColumn column) => column switch
     {
         AmColumn.Name => p.Exe,
@@ -331,8 +362,9 @@ internal sealed class AmView : Grid
             }
         }
         _filterText.Text = FilterName(_model.Filter);
-        _subtitle.Text = _model.Status.Length > 0 ? _model.Status : _model.TreeView ? FilterName(_model.Filter) + ", tree" : FilterName(_model.Filter);
-        _subtitle.Foreground = _model.Status.Length > 0 ? _p.Hung : _p.Text2;
+        _subtitle.Text = _model.Status;
+        _subtitle.Foreground = _p.Hung;
+        _subtitle.Visibility = _model.Status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_model.Rows.Count != _shownCount)
         {
             _shownCount = _model.Rows.Count;
@@ -426,7 +458,7 @@ internal sealed class AmView : Grid
             return known;
         _icons[path] = null;
         _ = Load();
-        return null;
+        return _icons[path]; // an icon already read comes back at once
 
         async Task Load()
         {
@@ -545,13 +577,14 @@ internal sealed class AmView : Grid
                 HideOverlay();
                 e.Handled = true;
             }
-            else if (key == Key.Enter && _asking is not null)
-            {
-                Confirm();
-                e.Handled = true;
-            }
+            else if (key == Key.Enter && (e.IsRepeat || _enterHeld))
+                e.Handled = true; // a held Enter never presses Cancel or End; a fresh one presses the button that has the keyboard (Cancel first)
+            else if (key == Key.Enter)
+                _enterDown = true;
             return;
         }
+        if (key == Key.Enter)
+            _enterDown = true;
         if ((mods & ModifierKeys.Control) != 0 && key is >= Key.D1 and <= Key.D5)
         {
             _model.SetTab((AmTab)(key - Key.D1));
@@ -646,13 +679,23 @@ internal sealed class AmView : Grid
         question.Margin = new Thickness(0, 0, 0, 14);
         body.Children.Add(question);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-        buttons.Children.Add(AskButton("Cancel", _p.AskButton, _p.AskText, HideOverlay));
-        var end = AskButton("End", _p.Danger, _p.OnDanger, Confirm);
+        var cancel = _cancel = AskButton("Cancel", _p.AskButton, _p.AskText, HideOverlay);
+        buttons.Children.Add(cancel);
+        var end = _confirm = AskButton("End", _p.Danger, _p.OnDanger, Confirm);
         end.Margin = new Thickness(8, 0, 0, 0);
         buttons.Children.Add(end);
         body.Children.Add(buttons);
+        _enterHeld = _enterDown;
         ShowOverlay(card);
+        // Cancel holds the keyboard, so a stray Enter or Space never ends a process.
+        FocusManager.SetFocusedElement(this, cancel);
+        cancel.Focus();
     }
+
+    /// <summary>The question's buttons (tests).</summary>
+    internal FlatButton? CancelButton => _asking is null ? null : _cancel;
+
+    internal FlatButton? EndButton => _asking is null ? null : _confirm;
 
     private void Confirm()
     {
@@ -733,8 +776,26 @@ internal sealed class AmView : Grid
         var button = Parts.Button(label, text, double.NaN, 28, 7, back, click);
         button.OnBrush = back;
         button.On = true;
+        button.Focusable = true;
+        button.FocusVisualStyle = FocusRing;
         WindowChrome.SetIsHitTestVisibleInChrome(button, true);
         return button;
+    }
+
+    private static readonly Style FocusRing = MakeFocusRing();
+
+    private static Style MakeFocusRing()
+    {
+        var ring = new FrameworkElementFactory(typeof(Rectangle));
+        ring.SetValue(Shape.StrokeProperty, new SolidColorBrush(Color.FromRgb(0x7C, 0x5C, 0xFF)));
+        ring.SetValue(Shape.StrokeThicknessProperty, 2.0);
+        ring.SetValue(Rectangle.RadiusXProperty, 8.0);
+        ring.SetValue(Rectangle.RadiusYProperty, 8.0);
+        ring.SetValue(MarginProperty, new Thickness(-2));
+        var style = new Style(typeof(Control));
+        style.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(Control)) { VisualTree = ring }));
+        style.Seal();
+        return style;
     }
 
     private void ShowOverlay(Border card)
@@ -832,7 +893,7 @@ internal sealed class AmRowView : Grid, IRow
         Background = selected ? palette.Sel : _index % 2 == 1 ? palette.Stripe : Brushes.Transparent;
         _indent.Width = row.Depth * 16;
         for (int i = 0; i < _columns.Count; i++)
-            _cells[i].Text = AmView.Cell(p, _columns[i]);
+            _cells[i].Text = AmView.Cell(row, _columns[i]);
         _cells[0].ToolTip = p.Name != p.Exe ? p.Name : null;
         _hung.Visibility = p.Hung ? Visibility.Visible : Visibility.Collapsed;
         _shield.Visibility = p.Admin && !p.Protected ? Visibility.Visible : Visibility.Hidden;

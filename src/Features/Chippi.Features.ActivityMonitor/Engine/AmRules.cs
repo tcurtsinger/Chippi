@@ -5,8 +5,8 @@ using System.Globalization;
 
 namespace Chippi.Features.ActivityMonitor.Engine;
 
-/// <summary>One row of the table: a process and, in the tree, how deep it sits.</summary>
-public sealed record AmRow(AmProcess Process, int Depth = 0);
+/// <summary>One row of the table: a process and, in the tree, how deep it sits; on the Network tab, one of its connections.</summary>
+public sealed record AmRow(AmProcess Process, int Depth = 0, AmConnection? Connection = null);
 
 /// <summary>What End or Shift+End will end: exactly these processes, matched by PID and start time, children before their parents.</summary>
 public sealed record AmEndPlan(AmProcess Root, IReadOnlyList<AmProcess> Order)
@@ -31,14 +31,46 @@ public static class AmRules
     public static IReadOnlyList<AmColumn> Columns(AmTab tab) => tab switch
     {
         AmTab.Cpu => [AmColumn.Cpu, AmColumn.CpuTime, AmColumn.Threads, AmColumn.Pid, AmColumn.User],
-        AmTab.Memory => [AmColumn.Memory, AmColumn.Threads, AmColumn.Handles, AmColumn.Pid, AmColumn.User],
-        AmTab.Io => [AmColumn.Reads, AmColumn.Writes, AmColumn.ReadRate, AmColumn.WriteRate, AmColumn.Pid, AmColumn.User],
-        AmTab.Network => [AmColumn.Connections, AmColumn.Pid, AmColumn.User],
-        _ => [AmColumn.Gpu, AmColumn.GpuMemory, AmColumn.Pid, AmColumn.User],
+        AmTab.Memory => [AmColumn.Memory, AmColumn.Private, AmColumn.Threads, AmColumn.Pid, AmColumn.User],
+        AmTab.Io => [AmColumn.ReadRate, AmColumn.WriteRate, AmColumn.Reads, AmColumn.Writes, AmColumn.Pid, AmColumn.User],
+        AmTab.Network => [AmColumn.Protocol, AmColumn.Local, AmColumn.Remote, AmColumn.State, AmColumn.Connections, AmColumn.Pid, AmColumn.User],
+        _ => [AmColumn.Gpu, AmColumn.GpuMemory, AmColumn.GpuEngine, AmColumn.Pid, AmColumn.User],
     };
 
-    /// <summary>The tab's own sort when it opens: its first number, largest first.</summary>
-    public static AmColumn DefaultSort(AmTab tab) => Columns(tab)[0];
+    /// <summary>The tab's own sort when it opens, largest first: its first number (Network: the connection count).</summary>
+    public static AmColumn DefaultSort(AmTab tab) => tab == AmTab.Network ? AmColumn.Connections : Columns(tab)[0];
+
+    /// <summary>The columns that hold words, sorted A to Z first.</summary>
+    public static bool IsText(AmColumn column) =>
+        column is AmColumn.Name or AmColumn.User or AmColumn.GpuEngine or AmColumn.Protocol or AmColumn.Local or AmColumn.Remote or AmColumn.State;
+
+    /// <summary>A word column's text for a row; null when unknown.</summary>
+    public static string? Text(AmRow row, AmColumn column) => column switch
+    {
+        AmColumn.Name => row.Process.Name,
+        AmColumn.User => row.Process.User,
+        AmColumn.GpuEngine => row.Process.GpuEngine,
+        AmColumn.Protocol => row.Connection?.Protocol,
+        AmColumn.Local => row.Connection?.Local,
+        AmColumn.Remote => row.Connection?.Remote,
+        AmColumn.State => row.Connection?.State,
+        _ => null,
+    };
+
+    /// <summary>
+    /// The Network tab's rows: one per connection of each process shown, sorted by <paramref name="column"/> (a process's numbers for its
+    /// every row); a process with no connection has no row. Ties keep the process's name, then its local address.
+    /// </summary>
+    public static List<AmRow> Connections(IEnumerable<AmProcess> processes, AmColumn column, bool ascending)
+    {
+        var rows = processes.SelectMany(p => p.Endpoints.Select(e => new AmRow(p, 0, e))).ToList();
+        rows.Sort((a, b) =>
+        {
+            int c = CompareRows(a, b, column, ascending);
+            return c != 0 ? c : string.Compare(a.Connection!.Local, b.Connection!.Local, StringComparison.Ordinal);
+        });
+        return rows;
+    }
 
     /// <summary>The filter and the search (name, PID or user, case aside).</summary>
     public static IEnumerable<AmProcess> Filter(IEnumerable<AmProcess> processes, AmFilter filter, string? search)
@@ -72,16 +104,20 @@ public static class AmRules
         return list;
     }
 
-    private static int Compare(AmProcess a, AmProcess b, AmColumn column, bool ascending)
+    private static int Compare(AmProcess a, AmProcess b, AmColumn column, bool ascending) => CompareRows(new(a), new(b), column, ascending);
+
+    private static int CompareRows(AmRow ra, AmRow rb, AmColumn column, bool ascending)
     {
+        var (a, b) = (ra.Process, rb.Process);
         int byName = string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase) is var n && n != 0 ? n : a.Pid.CompareTo(b.Pid);
         if (column == AmColumn.Name)
             return ascending ? byName : -byName;
-        if (column == AmColumn.User)
+        if (IsText(column))
         {
-            if (a.User is null || b.User is null)
-                return a.User is null == b.User is null ? byName : a.User is null ? 1 : -1;
-            int u = string.Compare(a.User, b.User, StringComparison.CurrentCultureIgnoreCase);
+            string? ta = Text(ra, column), tb = Text(rb, column);
+            if (ta is null || tb is null)
+                return ta is null == tb is null ? byName : ta is null ? 1 : -1;
+            int u = string.Compare(ta, tb, StringComparison.CurrentCultureIgnoreCase);
             return u != 0 ? (ascending ? u : -u) : byName;
         }
         double? x = Value(a, column), y = Value(b, column);
@@ -98,6 +134,7 @@ public static class AmRules
         AmColumn.CpuTime => p.CpuTime.TotalSeconds,
         AmColumn.Threads => p.Threads,
         AmColumn.Memory => p.Memory,
+        AmColumn.Private => p.Private,
         AmColumn.Handles => p.Handles,
         AmColumn.Reads => p.Reads,
         AmColumn.Writes => p.Writes,

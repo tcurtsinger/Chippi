@@ -69,6 +69,7 @@ internal sealed class ProcessSource : IProcessSource
                     uint session = *(uint*)(entry + 100);
                     long reads = *(long*)(entry + 232); // ReadTransferCount
                     long writes = *(long*)(entry + 240); // WriteTransferCount
+                    long workingSet = *(long*)(entry + 144); // WorkingSetSize
                     string file = length > 0 && image != null ? new string(image, 0, length / 2) : "";
                     if (id > 4 && file.Length > 0 && !Kernel.Contains(file))
                     {
@@ -87,6 +88,7 @@ internal sealed class ProcessSource : IProcessSource
                             SessionId = (int)session,
                             ReadBytes = (ulong)Math.Max(reads, 0),
                             WriteBytes = (ulong)Math.Max(writes, 0),
+                            WorkingSetBytes = (ulong)Math.Max(workingSet, 0),
                         });
                     }
                     if (next == 0)

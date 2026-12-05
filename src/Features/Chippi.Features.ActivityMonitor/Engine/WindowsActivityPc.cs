@@ -37,7 +37,16 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
     private readonly Dictionary<(int Pid, long Start), (ulong Reads, ulong Writes)> _io = [];
     private long _lastRead;
 
+    private readonly Lock _reading = new();
+
+    /// <summary>One read at a time: its I/O and elevation caches are rebuilt on each.</summary>
     public AmSnapshot Read()
+    {
+        lock (_reading)
+            return ReadOnce();
+    }
+
+    private AmSnapshot ReadOnce()
     {
         long now = Stopwatch.GetTimestamp();
         double elapsed = _lastRead == 0 ? 0 : Stopwatch.GetElapsedTime(_lastRead, now).TotalSeconds;
@@ -47,7 +56,7 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
         var readings = _sensors.Processes.Read();
         var users = Users();
         var connections = Connections();
-        var gpu = Gpu(out double? gpuLoad, out ulong? gpuMemory, out var gpuProcessMemory);
+        var gpu = Gpu(out double? gpuLoad, out ulong? gpuMemory, out var gpuProcessMemory, out var gpuEngines);
         var (apps, hung) = Windows();
 
         var processes = new List<AmProcess>(readings.Count);
@@ -73,14 +82,17 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
                 User = user.Name,
                 Cpu = r.CpuPercent,
                 CpuTime = r.CpuTime,
-                Memory = r.PrivateBytes,
+                Memory = r.WorkingSetBytes,
+                Private = r.PrivateBytes,
                 Threads = r.Threads,
                 Handles = r.Handles,
                 Reads = r.ReadBytes,
                 Writes = r.WriteBytes,
                 ReadRate = readRate,
                 WriteRate = writeRate,
-                Connections = connections.GetValueOrDefault(r.Id),
+                Connections = connections.TryGetValue(r.Id, out var mine1) ? mine1.Count : 0,
+                Endpoints = connections.TryGetValue(r.Id, out var ends) ? ends : [],
+                GpuEngine = gpuEngines?.GetValueOrDefault(r.Id),
                 Gpu = gpu is null ? null : gpu.GetValueOrDefault(r.Id),
                 GpuMemory = gpuProcessMemory is not null && gpuProcessMemory.TryGetValue(r.Id, out ulong m) ? m : null,
                 Admin = admin,
@@ -134,28 +146,61 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
         }
     }
 
-    // Each process's open TCP and UDP connections; none when the tables can't be read.
-    private Dictionary<int, int> Connections()
+    // Each process's open TCP and UDP connections, as the Network tab lists them; none when the tables can't be read.
+    private Dictionary<int, List<AmConnection>> Connections()
     {
-        var counts = new Dictionary<int, int>();
+        var byPid = new Dictionary<int, List<AmConnection>>();
         try
         {
-            foreach (var endpoint in _ports.ReadEndpoints())
-                counts[endpoint.Pid] = counts.GetValueOrDefault(endpoint.Pid) + 1;
+            foreach (var e in _ports.ReadEndpoints())
+            {
+                if (!byPid.TryGetValue(e.Pid, out var list))
+                    byPid[e.Pid] = list = [];
+                list.Add(Connection(e));
+            }
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             Log.Warn("Activity Monitor: reading connections failed", ex);
         }
-        return counts;
+        return byPid;
     }
 
+    /// <summary>A table row as the Network tab shows it: "TCP", "127.0.0.1:5000", "20.42.65.9:443", "Established".</summary>
+    internal static AmConnection Connection(PortEndpoint e)
+    {
+        static string At(System.Net.IPAddress address, int port) =>
+            address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? $"[{address}]:{port}" : $"{address}:{port}";
+        bool remote = e.Protocol == PortProtocol.Tcp && e.RemoteAddress is { } r && !(r.Equals(System.Net.IPAddress.Any) || r.Equals(System.Net.IPAddress.IPv6Any)) && e.RemotePort > 0;
+        return new AmConnection(
+            e.Protocol == PortProtocol.Tcp ? "TCP" : "UDP",
+            At(e.LocalAddress, e.LocalPort),
+            remote ? At(e.RemoteAddress!, e.RemotePort) : "—",
+            e.Protocol == PortProtocol.Udp ? "—" : State(e.State));
+    }
+
+    private static string State(TcpState state) => state switch
+    {
+        TcpState.Listen => "Listen",
+        TcpState.Established => "Established",
+        TcpState.SynSent => "Syn sent",
+        TcpState.SynReceived => "Syn received",
+        TcpState.FinWait1 or TcpState.FinWait2 => "Fin wait",
+        TcpState.CloseWait => "Close wait",
+        TcpState.Closing => "Closing",
+        TcpState.LastAck => "Last ack",
+        TcpState.TimeWait => "Time wait",
+        TcpState.Closed or TcpState.DeleteTcb => "Closed",
+        _ => "—",
+    };
+
     // Each process's busiest GPU engine (the largest over the adapters); null without engine counters. Its dedicated GPU memory, over the adapters.
-    private Dictionary<int, double>? Gpu(out double? load, out ulong? memory, out Dictionary<int, ulong>? processMemory)
+    private Dictionary<int, double>? Gpu(out double? load, out ulong? memory, out Dictionary<int, ulong>? processMemory, out Dictionary<int, string>? engines)
     {
         load = null;
         memory = null;
         processMemory = null;
+        engines = null;
         IReadOnlyList<GpuReading> gpus;
         try { gpus = _sensors.Gpu.Read(load: true, sensors: false, processes: true, processMemory: true); }
         catch (Exception ex)
@@ -178,6 +223,13 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
                 processMemory ??= [];
                 foreach (var (pid, value) in bytes)
                     processMemory[pid] = processMemory.GetValueOrDefault(pid) + value;
+            }
+            if (gpu.ProcessEngines is { } kinds)
+            {
+                engines ??= [];
+                foreach (var (pid, kind) in kinds)
+                    if (gpu.ProcessLoads?.GetValueOrDefault(pid) >= (byPid?.GetValueOrDefault(pid) ?? 0))
+                        engines[pid] = kind;
             }
             if (gpu.ProcessLoads is not { } loads)
                 continue;
