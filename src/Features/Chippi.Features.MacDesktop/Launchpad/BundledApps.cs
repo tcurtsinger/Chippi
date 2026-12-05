@@ -19,6 +19,9 @@ public static class BundledApps
     /// <summary>Activity Monitor's feature and command (<c>ActivityMonitorModule.Id</c>, <c>ActivityMonitorModule.OpenCommand</c>).</summary>
     public const string ActivityMonitorFeature = "activity-monitor", ActivityMonitorCommand = "activity-monitor/open";
 
+    /// <summary>Notes' feature and command (<c>NotesModule.Id</c>, <c>NotesModule.OpenCommand</c>).</summary>
+    public const string NotesFeature = "notes", NotesCommand = "notes/open";
+
     /// <summary>Calculator's feature and command (<c>CalculatorModule.Id</c>, <c>CalculatorModule.OpenCommand</c>).</summary>
     public const string CalculatorFeature = "calculator", CalculatorCommand = "calculator/open";
 
@@ -30,6 +33,7 @@ public static class BundledApps
     public static IReadOnlyList<BundledApp> All { get; } =
     [
         new("Activity Monitor", ActivityMonitorFeature, ActivityMonitorCommand),
+        new("Notes", NotesFeature, NotesCommand),
         new("Calculator", CalculatorFeature, CalculatorCommand),
         new("Clock", ClockFeature, ClockCommand),
     ];
@@ -41,6 +45,8 @@ public static class BundledApps
     /// <summary>A Chippi app's icon, drawn at <paramref name="pixels"/>; null for any other app.</summary>
     public static BitmapSource? Icon(LaunchpadApp app, int pixels)
     {
+        if (app.Command == NotesCommand)
+            return NotesIcon(pixels);
         if (app.Command == CalculatorCommand)
             return CalculatorIcon(pixels);
         if (app.Command == ClockCommand)
@@ -102,6 +108,31 @@ public static class BundledApps
                     var center = new Point(left + c * (key + gap) + key / 2, top + r * (key + gap) + key / 2);
                     dc.DrawEllipse(brush, null, center, key / 2, key / 2);
                 }
+        }
+        var bitmap = new RenderTargetBitmap(pixels, pixels, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    // Notes: a lined page on a yellow tile, as the dock's Notes tile.
+    private static BitmapSource NotesIcon(int pixels)
+    {
+        double s = pixels;
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            var tile = new RectangleGeometry(new Rect(s * 0.06, s * 0.06, s * 0.88, s * 0.88), s * 0.2, s * 0.2);
+            dc.DrawGeometry(new LinearGradientBrush(Color.FromRgb(0xFF, 0xD8, 0x5E), Color.FromRgb(0xE8, 0xA8, 0x1C), 90), null, tile);
+            var page = new Rect(s * 0.22, s * 0.18, s * 0.56, s * 0.64);
+            dc.DrawRoundedRectangle(Brushes.White, null, page, s * 0.05, s * 0.05);
+            var line = new Pen(new SolidColorBrush(Color.FromArgb(0x70, 0xB0, 0x80, 0x10)), Math.Max(1, s * 0.022));
+            for (int i = 0; i < 5; i++)
+            {
+                double y = page.Top + page.Height * (0.22 + 0.15 * i);
+                dc.DrawLine(line, new Point(page.Left + page.Width * 0.14, y), new Point(page.Right - page.Width * 0.14, y));
+            }
+            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0xE8, 0xA8, 0x1C)), null, new Rect(page.Left, page.Top, page.Width, page.Height * 0.1));
         }
         var bitmap = new RenderTargetBitmap(pixels, pixels, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(visual);

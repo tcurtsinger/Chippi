@@ -550,4 +550,29 @@ public static class DockFinder
             (string.Equals(appIdOf(window), AppId, StringComparison.OrdinalIgnoreCase) ? finder : rest).Add(window);
         return (new DockApp(Key, Launch, Launch, "Finder", false, finder), rest);
     }
+
+    /// <summary>Finder's or Notes' tile: Chippi's own, so it isn't dragged, kept, removed or given another icon.</summary>
+    public static bool IsBundled(string key) => key is Key or DockNotes.Key;
+}
+
+/// <summary>
+/// The dock's Notes tile, while the Notes feature runs (the macOS shell's notes app): after Launchpad, holding Notes' window (it carries
+/// <see cref="AppId"/>). Like Finder's, it isn't a pin.
+/// </summary>
+public static class DockNotes
+{
+    public const string Feature = "notes", Key = "notes", Launch = "chippi:notes", AppId = "Chippi.Notes";
+
+    /// <summary>The command that opens Notes (Notes' <c>NotesModule.OpenCommand</c>).</summary>
+    public const string Open = "notes/open";
+
+    /// <summary>Notes' window, as its tile, and every other window for the app tiles.</summary>
+    public static (DockApp Notes, IReadOnlyList<ListedWindow> Others) Split(IReadOnlyList<ListedWindow> windows, Func<ListedWindow, string?> appIdOf)
+    {
+        var notes = new List<ListedWindow>();
+        var rest = new List<ListedWindow>();
+        foreach (var window in windows)
+            (string.Equals(appIdOf(window), AppId, StringComparison.OrdinalIgnoreCase) ? notes : rest).Add(window);
+        return (new DockApp(Key, Launch, Launch, "Notes", false, notes), rest);
+    }
 }

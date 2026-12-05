@@ -317,6 +317,7 @@ public partial class App : Application
         // Clock: a bundled app of the macOS shell (Shared/clock-brief.md); alarms ring silently in a dev profile.
         shell.Registry.Register(new Chippi.Features.Clock.ClockModule(TimeProvider.System,
             shell.IsDevProfile ? () => Chippi.Features.Clock.Engine.SilentClockSound.Instance : () => new Chippi.Features.Clock.Engine.WindowsClockSound()));
+        shell.Registry.Register(new Chippi.Features.Notes.NotesModule());
         // Calculator: a bundled app of the macOS shell (Shared/calculator-brief.md), on Search's own engine.
         shell.Registry.Register(new Chippi.Features.Calculator.CalculatorModule());
         // Spotlight: Search opens as its own window while the macOS shell is on (Shared/spotlight-launchpad-brief.md).

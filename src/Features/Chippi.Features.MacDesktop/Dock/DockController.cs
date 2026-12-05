@@ -53,6 +53,9 @@ internal sealed class DockController : IDisposable
     /// <summary>The Finder tile with its windows, while the Finder feature runs; else null.</summary>
     public DockApp? Finder { get; private set; }
 
+    /// <summary>The Notes tile while Notes runs, holding its window; null otherwise.</summary>
+    public DockApp? Notes { get; private set; }
+
     public MacDesktopSettings Settings => _module.Settings;
 
     /// <summary>The Launchpad tile's click.</summary>
@@ -176,8 +179,11 @@ internal sealed class DockController : IDisposable
         foreach (var gone in _appIdMisses.Keys.Where(h => !_known.Contains(h)).ToArray())
             _appIdMisses.Remove(gone);
         Finder = null;
+        Notes = null;
         if (_shell.Context.IsFeatureRunning(DockFinder.Feature))
             (Finder, windows) = DockFinder.Split(windows, AppId);
+        if (_shell.Context.IsFeatureRunning(DockNotes.Feature))
+            (Notes, windows) = DockNotes.Split(windows, AppId);
         var before = Apps;
         Apps = DockApps.Arrange(DockApps.Compose(pins, windows, AppId, Named), _order);
         // Apps that closed and weren't pinned: the last three, for Recent apps (remembered whether it's on or not).
@@ -187,7 +193,7 @@ internal sealed class DockController : IDisposable
         if (!recent.SequenceEqual(remembered, StringComparer.OrdinalIgnoreCase))
             recent = DockApps.Remember(remembered, before, DockApps.Compose(pins, _list.Read(includeOtherDesktops: true), AppId, Named));
         Recent = Settings.RecentApps ? DockApps.Recent(recent, Apps, DockPins.Read) : [];
-        IReadOnlyList<DockApp> all = Finder is { } finderApp ? [.. Apps, finderApp] : Apps;
+        IReadOnlyList<DockApp> all = [.. Apps, .. Finder is { } finderApp ? [finderApp] : Array.Empty<DockApp>(), .. Notes is { } notesApp ? [notesApp] : Array.Empty<DockApp>()];
         Minimized = Settings.MinimizeInto == DockMinimize.Dock ? DockApps.Minimized(all, _minimizedSince, ++_reads) : [];
         _window?.SetApps(Apps);
         if (!recent.SequenceEqual(remembered, StringComparer.OrdinalIgnoreCase))
@@ -292,6 +298,11 @@ internal sealed class DockController : IDisposable
         if (target == DockFinder.Launch)
         {
             RunCommand(DockFinder.NewWindow);
+            return;
+        }
+        if (target == DockNotes.Launch)
+        {
+            RunCommand(DockNotes.Open);
             return;
         }
         if (_shell.Pc is not { } pc)
@@ -399,7 +410,7 @@ internal sealed class DockController : IDisposable
         items.Add(app.Running
             ? new BarMenuItem("New window") { Run = () => Launch(app.Launch) }
             : new BarMenuItem("Open") { Run = () => Launch(app.Launch) });
-        bool finder = app.Key == DockFinder.Key;
+        bool finder = DockFinder.IsBundled(app.Key);
         if (!finder)
             items.Add(app.Pinned
                 ? new BarMenuItem("Remove from Dock") { Run = () => Unpin(app.Launch, offerUndo: true) }

@@ -68,6 +68,8 @@ The Command bar adds:
 
 App updates adds Microsoft.WindowsPackageManager.ComInterop 1.29.380, MIT licensed, copyright Microsoft Corporation. Its CsWinRT projection, WinMD and architecture-specific static native activation factory are shipped. The factory connects typed objects to the installed App Installer's out-of-process COM server; it does not embed the package manager engine or install App Installer. Source: https://github.com/microsoft/winget-cli, package https://www.nuget.org/packages/Microsoft.WindowsPackageManager.ComInterop/1.29.380. The package's complete third-party NOTICE is shipped under `licenses/WinGet-NOTICE.txt`; the Microsoft MIT license is reproduced below.
 
+Notes adds AvalonEdit 6.3.1.120 (`ICSharpCode.AvalonEdit.dll`, its net8.0-windows build; no further packages), MIT licensed, copyright 2000-2025 AlphaSierraPapa for the SharpDevelop Team. It is Notes' editor. Source: https://github.com/icsharpcode/AvalonEdit/tree/862415d51eddc9eac93f462dbc522ffbf929cd52. Its license is reproduced below.
+
 Velopack 1.2.161 also ships (MIT), copyright 2021 Caelan Sayler and 2024 Velopack Ltd. The net10.0 library has no additional NuGet dependencies. Its native updater, portable launcher stub, and Setup bootstrapper are supplied by vpk 1.2.161. Source: https://github.com/velopack/velopack/tree/92d6a1c91716729d449034df5c50307dcce39493. The complete Velopack license is reproduced below.
 
 Source: https://github.com/dotnet/dotnet (package nuspec repository commit b0f34d51fccc69fd334253924abd8d6853fad7aa).
@@ -2015,6 +2017,19 @@ Source: https://github.com/naudio/NAudio/tree/v2.2.1
 License: MIT
 
 Copyright 2020 Mark Heath
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## AvalonEdit 6.3.1.120
+
+Source: https://github.com/icsharpcode/AvalonEdit
+License: MIT
+
+Copyright (c) 2000-2025 AlphaSierraPapa for the SharpDevelop Team
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
