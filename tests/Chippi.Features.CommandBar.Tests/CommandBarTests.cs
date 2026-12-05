@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) Chippi contributors
 
+using Chippi.Core.Calculation;
 using Chippi.Core.Shortcuts;
 using System.IO;
 using System.Windows.Input;

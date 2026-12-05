@@ -23,11 +23,15 @@ internal static class AppMenus
     {
         if (window == 0 || !Native.IsWindow(window))
             return [];
-        nint menu = Native.GetMenu(window);
-        if (menu == 0 || !Native.IsMenu(menu))
-            return [];
-        return Read(menu).Where(e => !e.Separator).ToArray();
+        return TitlesOf(Native.GetMenu(window));
     }
+
+    /// <summary>A menu bar's titles, read from the menu itself (the tests read an app's menu that no window holds).</summary>
+    internal static IReadOnlyList<AppMenuEntry> TitlesOf(nint menu) =>
+        menu == 0 || !Native.IsMenu(menu) ? [] : Read(menu).Where(e => !e.Separator).ToArray();
+
+    /// <summary>A menu's entries as they stand, without telling the app it opens (the tests).</summary>
+    internal static IReadOnlyList<AppMenuEntry> EntriesOf(nint menu) => menu == 0 || !Native.IsMenu(menu) ? [] : Read(menu);
 
     /// <summary>The app has a Window menu of its own: the bar's Window items go into it, not beside it as a second "Window".</summary>
     public static bool IsWindowTitle(string title) => string.Equals(title.Trim(), "Window", StringComparison.OrdinalIgnoreCase);

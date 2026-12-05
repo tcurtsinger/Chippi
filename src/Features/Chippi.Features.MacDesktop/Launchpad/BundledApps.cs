@@ -22,12 +22,16 @@ public static class BundledApps
     /// <summary>Notes' feature and command (<c>NotesModule.Id</c>, <c>NotesModule.OpenCommand</c>).</summary>
     public const string NotesFeature = "notes", NotesCommand = "notes/open";
 
+    /// <summary>Calculator's feature and command (<c>CalculatorModule.Id</c>, <c>CalculatorModule.OpenCommand</c>).</summary>
+    public const string CalculatorFeature = "calculator", CalculatorCommand = "calculator/open";
+
     public const string KeyPrefix = "chippi:";
 
     public static IReadOnlyList<BundledApp> All { get; } =
     [
         new("Activity Monitor", ActivityMonitorFeature, ActivityMonitorCommand),
         new("Notes", NotesFeature, NotesCommand),
+        new("Calculator", CalculatorFeature, CalculatorCommand),
     ];
 
     /// <summary>Launchpad's entries for the apps whose feature runs now.</summary>
@@ -39,6 +43,8 @@ public static class BundledApps
     {
         if (app.Command == NotesCommand)
             return NotesIcon(pixels);
+        if (app.Command == CalculatorCommand)
+            return CalculatorIcon(pixels);
         if (app.Command != ActivityMonitorCommand)
             return null;
         double s = pixels;
@@ -68,6 +74,34 @@ public static class BundledApps
             dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromRgb(0x4F, 0xE0, 0x7F)), Math.Max(1.5, s * 0.035)) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, pulse);
             var base_ = new Rect(s * 0.3, s * 0.76, s * 0.4, s * 0.06);
             dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF)), null, base_, s * 0.03, s * 0.03);
+        }
+        var bitmap = new RenderTargetBitmap(pixels, pixels, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    // Calculator: a dark tile with the window's orange operators and a display line, as the mock's keys.
+    private static BitmapSource CalculatorIcon(int pixels)
+    {
+        double s = pixels;
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            var tile = new RectangleGeometry(new Rect(s * 0.06, s * 0.06, s * 0.88, s * 0.88), s * 0.2, s * 0.2);
+            dc.DrawGeometry(new LinearGradientBrush(Color.FromRgb(0x4A, 0x4A, 0x52), Color.FromRgb(0x22, 0x22, 0x28), 90), null, tile);
+            var digit = new SolidColorBrush(Color.FromRgb(0x6A, 0x6A, 0x72));
+            var function = new SolidColorBrush(Color.FromRgb(0xA5, 0xA5, 0xAC));
+            var op = new SolidColorBrush(Color.FromRgb(0xFF, 0x9F, 0x0A));
+            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(0xE0, 0xF2, 0xF2, 0xF4)), null, new Rect(s * 0.5, s * 0.2, s * 0.3, s * 0.06), s * 0.03, s * 0.03);
+            double key = s * 0.13, gap = s * 0.035, left = s * 0.2, top = s * 0.34;
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 4; c++)
+                {
+                    var brush = c == 3 ? op : r == 0 ? function : digit;
+                    var center = new Point(left + c * (key + gap) + key / 2, top + r * (key + gap) + key / 2);
+                    dc.DrawEllipse(brush, null, center, key / 2, key / 2);
+                }
         }
         var bitmap = new RenderTargetBitmap(pixels, pixels, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(visual);

@@ -22,6 +22,7 @@
     <Project Path="src/Features/Chippi.Features.Clipboard/Chippi.Features.Clipboard.csproj" />
     <Project Path="src/Features/Chippi.Features.Downloads/Chippi.Features.Downloads.csproj" />
     <Project Path="src/Features/Chippi.Features.ActivityMonitor/Chippi.Features.ActivityMonitor.csproj" />
+    <Project Path="src/Features/Chippi.Features.Calculator/Chippi.Features.Calculator.csproj" />
     <Project Path="src/Features/Chippi.Features.Finder/Chippi.Features.Finder.csproj" />
     <Project Path="src/Features/Chippi.Features.FocusFollowsMouse/Chippi.Features.FocusFollowsMouse.csproj" />
     <Project Path="src/Features/Chippi.Features.KeepAwake/Chippi.Features.KeepAwake.csproj" />
@@ -68,6 +69,7 @@
     <Project Path="tests/Chippi.Features.Clipboard.Tests/Chippi.Features.Clipboard.Tests.csproj" />
     <Project Path="tests/Chippi.Features.Downloads.Tests/Chippi.Features.Downloads.Tests.csproj" />
     <Project Path="tests/Chippi.Features.ActivityMonitor.Tests/Chippi.Features.ActivityMonitor.Tests.csproj" />
+    <Project Path="tests/Chippi.Features.Calculator.Tests/Chippi.Features.Calculator.Tests.csproj" />
     <Project Path="tests/Chippi.Features.Finder.Tests/Chippi.Features.Finder.Tests.csproj" />
     <Project Path="tests/Chippi.Features.FocusFollowsMouse.Tests/Chippi.Features.FocusFollowsMouse.Tests.csproj" />
     <Project Path="tests/Chippi.Features.KeepAwake.Tests/Chippi.Features.KeepAwake.Tests.csproj" />
