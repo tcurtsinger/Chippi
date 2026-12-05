@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) Chippi contributors
+
+using System.Globalization;
+using Chippi.Features.MacDesktop.NotificationCenter;
+
+namespace Chippi.Features.MacDesktop.Tests;
+
+/// <summary>Notification Center's engine (Shared/notification-center-brief.md) over a fake source: nothing reads or clears Windows' notifications.</summary>
+public sealed class NotificationCenterTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 4, 15, 0, 0, TimeSpan.FromHours(-6));
+
+    internal sealed class FakeSource : INotificationSource
+    {
+        public List<Note> Notes { get; } = [];
+        public NcAccess Access { get; set; } = NcAccess.Allowed;
+        public HashSet<uint> Refuse { get; } = [];
+        public Exception? Fail { get; set; }
+        public Func<Task>? Gate { get; set; }
+        public int Reads { get; private set; }
+
+        public Task<NcAccess> AccessAsync() => Task.FromResult(Access);
+
+        public async Task<IReadOnlyList<Note>> ReadAsync(CancellationToken token)
+        {
+            Reads++;
+            var snapshot = Notes.ToList();
+            if (Gate is { } gate)
+                await gate();
+            if (Fail is { } fail)
+                throw fail;
+            return snapshot;
+        }
+
+        public bool Remove(uint id)
+        {
+            if (Refuse.Contains(id))
+                return false;
+            return Notes.RemoveAll(n => n.Id == id) > 0;
+        }
+    }
+
+    internal static Note N(uint id, string app, int minutesAgo, string title = "Title", string body = "") =>
+        new(id, app.ToLowerInvariant(), app, Now.AddMinutes(-minutesAgo), title, body);
+
+    [Fact]
+    public void Groups_are_by_app_newest_first_and_two_make_a_stack()
+    {
+        var groups = NcRules.Group([N(1, "Mail", 30), N(2, "Teams", 2), N(3, "Mail", 5), N(4, "Slack", 60)]);
+        Assert.Equal(["Teams", "Mail", "Slack"], groups.Select(g => g.AppName));
+        Assert.Equal([3u, 1u], groups[1].Notes.Select(n => n.Id));
+        Assert.True(groups[1].IsStack);
+        Assert.False(groups[0].IsStack);
+    }
+
+    [Fact]
+    public void Times_read_now_then_minutes_then_the_time()
+    {
+        var us = CultureInfo.GetCultureInfo("en-US");
+        Assert.Equal("now", NcRules.Time(Now.AddSeconds(-20), Now, us));
+        Assert.Equal("4m", NcRules.Time(Now.AddMinutes(-4), Now, us));
+        Assert.Equal("59m", NcRules.Time(Now.AddMinutes(-59.5), Now, us));
+        var earlier = Now.AddHours(-2);
+        Assert.Equal(earlier.ToLocalTime().ToString("t", us), NcRules.Time(earlier, Now, us));
+    }
+
+    [Fact]
+    public void Polling_is_quick_while_open_slow_for_the_count_and_off_otherwise()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(1.5), NcRules.Poll(open: true, unreadCount: false));
+        Assert.Equal(TimeSpan.FromSeconds(5), NcRules.Poll(open: false, unreadCount: true));
+        Assert.Null(NcRules.Poll(open: false, unreadCount: false));
+    }
+
+    [Fact]
+    public void A_toast_s_first_text_is_its_title_and_the_rest_its_body()
+    {
+        Assert.Equal(("Ana", "Lunch?\nAt noon"), NcRules.Lines(["Ana", " Lunch? ", "", "At noon"]));
+        Assert.Equal(("Done", ""), NcRules.Lines(["Done"]));
+        Assert.Equal(("", ""), NcRules.Lines([]));
+    }
+
+    [Fact]
+    public async Task Reading_fills_the_groups_and_counts_what_is_unread_until_seen()
+    {
+        var source = new FakeSource();
+        source.Notes.AddRange([N(1, "Mail", 3), N(2, "Mail", 1), N(3, "Teams", 2)]);
+        var model = new NcModel(source);
+        Assert.True(await model.RefreshAsync());
+        Assert.Equal(NcAccess.Allowed, model.Access);
+        Assert.Equal(2, model.Groups.Count);
+        Assert.Equal(3, model.Unread);
+        model.MarkSeen();
+        Assert.Equal(0, model.Unread);
+        source.Notes.Add(N(4, "Slack", 0));
+        Assert.True(await model.RefreshAsync());
+        Assert.Equal(1, model.Unread);
+        Assert.False(await model.RefreshAsync()); // nothing changed
+    }
+
+    [Fact]
+    public async Task Access_off_shows_nothing_and_reads_nothing()
+    {
+        var source = new FakeSource { Access = NcAccess.Denied };
+        source.Notes.Add(N(1, "Mail", 1));
+        var model = new NcModel(source);
+        await model.RefreshAsync();
+        Assert.Equal(NcAccess.Denied, model.Access);
+        Assert.Empty(model.Groups);
+        Assert.Equal(0, source.Reads);
+    }
+
+    [Fact]
+    public async Task Clearing_removes_from_windows_and_a_refused_one_stays()
+    {
+        var source = new FakeSource();
+        source.Notes.AddRange([N(1, "Mail", 3), N(2, "Mail", 1), N(3, "Teams", 2), N(4, "Slack", 9)]);
+        var model = new NcModel(source);
+        await model.RefreshAsync();
+
+        Assert.True(model.Clear(model.Notes.Single(n => n.Id == 3)));
+        Assert.DoesNotContain(source.Notes, n => n.Id == 3);
+        Assert.DoesNotContain(model.Groups, g => g.AppName == "Teams");
+
+        Assert.Equal(2, model.ClearGroup("mail"));
+        Assert.Single(model.Groups);
+
+        source.Refuse.Add(4);
+        Assert.Equal(0, model.ClearAll());
+        Assert.Single(model.Notes);
+    }
+
+    [Fact]
+    public async Task A_stack_expands_and_folds_and_forgets_an_app_that_left()
+    {
+        var source = new FakeSource();
+        source.Notes.AddRange([N(1, "Mail", 3), N(2, "Mail", 1)]);
+        var model = new NcModel(source);
+        await model.RefreshAsync();
+        model.Toggle("mail");
+        Assert.True(model.IsExpanded("mail"));
+        model.Toggle("mail");
+        Assert.False(model.IsExpanded("mail"));
+        model.Toggle("mail");
+        model.ClearGroup("mail");
+        source.Notes.AddRange([N(5, "Mail", 0), N(6, "Mail", 0)]);
+        await model.RefreshAsync();
+        Assert.False(model.IsExpanded("mail"));
+    }
+
+    [Fact]
+    public async Task A_failed_read_keeps_what_showed_and_only_the_newest_read_lands()
+    {
+        var source = new FakeSource();
+        source.Notes.Add(N(1, "Mail", 1));
+        var model = new NcModel(source);
+        await model.RefreshAsync();
+        source.Fail = new System.Runtime.InteropServices.COMException("refused");
+        Assert.False(await model.RefreshAsync());
+        Assert.Single(model.Notes);
+        source.Fail = null;
+
+        // An older read that finishes last never sets what a newer one read.
+        var hold = new TaskCompletionSource();
+        source.Gate = () => hold.Task;
+        var older = model.RefreshAsync();
+        source.Gate = null;
+        source.Notes.Add(N(2, "Teams", 0));
+        await model.RefreshAsync();
+        Assert.Equal(2, model.Notes.Count);
+        source.Notes.Clear();
+        hold.SetResult();
+        Assert.False(await older);
+        Assert.Equal(2, model.Notes.Count);
+    }
+}
