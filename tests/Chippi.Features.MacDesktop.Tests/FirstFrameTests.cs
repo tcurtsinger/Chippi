@@ -114,4 +114,26 @@ public sealed class FirstFrameTests
             Assert.False(Native.IsWindowVisible(glass.Handle));
         }
     });
+
+    [Fact]
+    public void Glass_waits_for_the_window_s_first_drawn_frame()
+    {
+        // Lux's Sandbox recording, #403: glass shown with the window sat blank (Spotlight) or white (Force Quit) until WPF drew the content.
+        EventHandler? frames = null;
+        var drawn = new Chippi.UI.Controls.AfterFirstFrame(h => frames += h, h => frames -= h);
+        int revealed = 0;
+        drawn.Run(() => revealed++);
+        frames!(null, EventArgs.Empty); // before the first frame is drawn
+        Assert.Equal(0, revealed);
+        frames!(null, EventArgs.Empty); // after it
+        Assert.Equal(1, revealed);
+        Assert.Null(frames);
+        Assert.False(drawn.Waiting);
+
+        // Hidden before its first frame: nothing shows.
+        drawn.Run(() => revealed++);
+        drawn.Cancel();
+        Assert.Null(frames);
+        Assert.Equal(1, revealed);
+    }
 }

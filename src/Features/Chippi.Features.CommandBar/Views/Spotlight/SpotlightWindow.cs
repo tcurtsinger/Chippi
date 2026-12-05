@@ -33,6 +33,7 @@ internal sealed class SpotlightWindow : Window
     private readonly CommandBarModule _module;
     private readonly uint _self = (uint)Environment.ProcessId;
     private AcrylicBackdrop? _glass;
+    private readonly AfterFirstFrame _drawn = new();
     private nint _hwnd, _before;
     private Rect _monitor;
     private double _scale = 1;
@@ -119,13 +120,17 @@ internal sealed class SpotlightWindow : Window
         // The glass takes the height just measured: the view's laid-out height is still the last open's until the window lays it out.
         _glass?.Place(_hwnd, OpeningFrame(_monitor, _scale, View), SpotlightView.Radius * _scale, show: false);
         Show();
-        _glass?.Reveal();
+        // With the glass, the first frame is drawn clear, then the glass and the whole content come in together: shown with the window, the
+        // glass sat blank until WPF drew the results, and a fade over it is a blank box too (Lux's Sandbox recording, #403).
+        if (_glass is not null)
+            _drawn.Run(() => { if (IsOpen) { PlaceGlass(); _glass?.Reveal(); Pop(); } });
         if (_hwnd != 0 && ForegroundRight.Take(_hwnd))
             Activate();
         View.Field.Focus();
         Keyboard.Focus(View.Field);
         StartWatch();
-        Pop();
+        if (_glass is null)
+            Pop();
         Log.Info($"Spotlight: opened in {timer.Elapsed.TotalMilliseconds:0} ms");
     }
 
@@ -195,10 +200,15 @@ internal sealed class SpotlightWindow : Window
         view.RenderTransform = new ScaleTransform(0.97, 0.97);
     }
 
+    /// <summary>The pop: in and up to full size. Over the glass the content is whole at once: the glass can neither fade nor grow with it.</summary>
     private void Pop()
     {
         PlaceGlass();
-        _glass?.Reveal(); // the window shows now; nothing when Open revealed it already
+        if (_glass is not null)
+        {
+            StartPop(View, reduced: true);
+            return;
+        }
         if (Motion.IsReduced || View.RenderTransform is not ScaleTransform scale)
             return;
         var duration = TimeSpan.FromMilliseconds(PopMs);
@@ -239,6 +249,7 @@ internal sealed class SpotlightWindow : Window
         IsOpen = false;
         ClosedByPressAt = null; // a press outside sets it again just after
         _watch?.Stop();
+        _drawn.Cancel();
         View.Close();
         if (giveBack && _before != 0 && GetForegroundWindow() == _hwnd)
             SetForegroundWindow(_before);
