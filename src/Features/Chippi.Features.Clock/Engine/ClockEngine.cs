@@ -167,8 +167,12 @@ public sealed class ClockEngine
     {
         if (_state.Snoozed.TryGetValue(alarm.Id, out var snoozed))
             return snoozed; // a snoozed one-off is off since its first ring, and still due
-        if (!alarm.On)
-            return null;
+        return alarm.On ? Scheduled(alarm, after) : null;
+    }
+
+    // Its days and time alone, snooze aside.
+    private DateTimeOffset? Scheduled(Alarm alarm, DateTimeOffset after)
+    {
         var local = TimeZoneInfo.ConvertTime(after, Zone);
         for (int day = 0; day <= 7; day++)
         {
@@ -422,13 +426,23 @@ public sealed class ClockEngine
             bool isSnoozed = snoozed.TryGetValue(alarm.Id, out var s);
             if ((!alarm.On && !isSnoozed) || _ringing.Any(r => r.Id == alarm.Id))
                 continue;
-            DateTimeOffset? due = isSnoozed ? s : NextRing(alarm, since);
+            if (isSnoozed && now - s > Grace && alarm.Days != AlarmDays.None)
+            {
+                // A snooze that ran out while the PC slept or Chippi was quit is missed on its own; the days still ring.
+                snoozed.Remove(alarm.Id);
+                changed = true;
+                Announce?.Invoke($"Missed {Time(s)} alarm", alarm.Label);
+                isSnoozed = false;
+                if (!alarm.On)
+                    continue;
+            }
+            DateTimeOffset? due = isSnoozed ? s : Scheduled(alarm, since);
             if (due is not { } at || at > now)
                 continue;
             // Every occurrence since the last check: only the latest counts, so a missed day never swallows today's on-time ring.
             DateTimeOffset? missed = null;
             if (!isSnoozed && alarm.Days != AlarmDays.None)
-                while (NextRing(alarm, at) is { } later && later <= now)
+                while (Scheduled(alarm, at) is { } later && later <= now)
                 {
                     missed = at;
                     at = later;

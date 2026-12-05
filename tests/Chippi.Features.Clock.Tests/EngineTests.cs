@@ -162,6 +162,33 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public void A_snooze_that_ran_out_while_quit_is_missed_and_the_next_days_alarm_still_rings()
+    {
+        // Tuesday's 7:00 rang and was snoozed; Chippi was quit before 7:09 and started Wednesday at 7:00.
+        var tuesday = new FakeTime(new DateTimeOffset(2026, 12, 1, 6, 59, 0, TimeSpan.FromHours(-7)), FakeTime.Denver);
+        var (engine, time, _, rang) = Make(time: tuesday);
+        var alarm = new Alarm(Guid.NewGuid(), 7, 0) { Label = "Gym", Days = AlarmDays.Weekdays };
+        engine.SaveAlarm(alarm);
+        engine.Check();
+        time.Advance(TimeSpan.FromMinutes(1));
+        engine.Check();
+        engine.Snooze(Assert.Single(rang).Id);
+        time.Advance(TimeSpan.FromMinutes(3));
+        engine.Check();
+        var saved = engine.State;
+        time.Utc = new DateTimeOffset(2026, 12, 2, 7, 0, 0, TimeSpan.FromHours(-7)).ToUniversalTime();
+        var (later, _, said, laterRang) = Make(saved, time);
+        later.Check();
+        Assert.Equal("Gym", Assert.Single(laterRang).Label);
+        Assert.Equal($"Missed {new DateTime(2026, 12, 1, 7, 9, 0).ToString("t", CultureInfo.CurrentCulture)} alarm", Assert.Single(said));
+        Assert.Empty(later.State.Snoozed);
+        time.Advance(TimeSpan.FromSeconds(20));
+        later.Check();
+        Assert.Single(laterRang);
+        Assert.Single(said);
+    }
+
+    [Fact]
     public void A_one_off_alarm_turns_off_after_ringing_and_repeat_days_skip_the_weekend()
     {
         var (engine, time, _, rang) = Make();
