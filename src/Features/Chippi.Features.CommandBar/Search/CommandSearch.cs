@@ -2,6 +2,7 @@
 // Copyright (C) Chippi contributors
 
 using System.IO;
+using Chippi.Core.Calculation;
 using Chippi.Core.Modules;
 
 namespace Chippi.Features.CommandBar.Search;

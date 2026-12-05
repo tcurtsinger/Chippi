@@ -68,6 +68,7 @@
     <ProjectReference Include="..\Features\Chippi.Features.MacDesktop\Chippi.Features.MacDesktop.csproj" />
     <ProjectReference Include="..\Features\Chippi.Features.Finder\Chippi.Features.Finder.csproj" />
     <ProjectReference Include="..\Features\Chippi.Features.ActivityMonitor\Chippi.Features.ActivityMonitor.csproj" />
+    <ProjectReference Include="..\Features\Chippi.Features.Calculator\Chippi.Features.Calculator.csproj" />
   </ItemGroup>
 
   <!-- P/Invoke via CsWin32. Each workstream lists its APIs in a NativeMethods.txt inside its own

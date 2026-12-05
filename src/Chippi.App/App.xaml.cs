@@ -314,6 +314,8 @@ public partial class App : Application
         shell.Registry.Register(finder);
         // Activity Monitor: a bundled app of the macOS shell (Shared/activity-monitor-brief.md), opened by its command.
         shell.Registry.Register(new Chippi.Features.ActivityMonitor.ActivityMonitorModule());
+        // Calculator: a bundled app of the macOS shell (Shared/calculator-brief.md), on Search's own engine.
+        shell.Registry.Register(new Chippi.Features.Calculator.CalculatorModule());
         // Spotlight: Search opens as its own window while the macOS shell is on (Shared/spotlight-launchpad-brief.md).
         commandBar.ShellOn = () => macDesktop is { IsRunning: true, Settings.IsMac: true };
         var spotlight = new Chippi.Features.MacDesktop.ShellSpotlight(

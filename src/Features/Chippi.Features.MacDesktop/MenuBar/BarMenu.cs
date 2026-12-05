@@ -99,6 +99,17 @@ internal static class BarMenu
         return menu;
     }
 
+    /// <summary>The menu as <see cref="Open"/> draws it, built without opening it (the tests' offscreen shots).</summary>
+    internal static ContextMenu Build(IReadOnlyList<BarMenuItem> items)
+    {
+        var menu = new ContextMenu();
+        menu.Resources.MergedDictionaries.Add(Styles);
+        menu.Resources[MaxHeightKey] = 720.0;
+        menu.Style = (Style)Styles["BarContextMenuStyle"];
+        Fill(menu.Items, items, () => { });
+        return menu;
+    }
+
     /// <summary>A menu no taller than its display's work area, so a long one scrolls instead of running off the screen.</summary>
     private static double MaxHeight(FrameworkElement anchor)
     {
