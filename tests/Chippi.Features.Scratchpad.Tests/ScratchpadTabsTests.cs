@@ -33,7 +33,7 @@ public sealed class ScratchpadTabsTests
         var picker = ButtonNamed(strip, "All notes");
         var add = ButtonNamed(strip, "New note");
         Assert.Equal(Visibility.Visible, picker.Visibility);
-        Assert.False(add.IsEnabled);
+        Assert.True(add.IsEnabled);
         Assert.InRange(add.TranslatePoint(new Point(), strip).X, 0, 320 - 14);
         Assert.InRange(list.Items.Cast<ListBoxItem>().Sum(t => t.Width), 0, 320 - add.Width - picker.Width);
         Arrange(strip, 820);
@@ -64,7 +64,7 @@ public sealed class ScratchpadTabsTests
     [Fact]
     public void Picker_contains_every_full_name_and_its_row_and_tab_arrows_select_by_identity() => WpfTestThread.Run(() =>
     {
-        var strip = new ScratchpadTabs(true);
+        var strip = new ScratchpadTabs(true) { Modifiers = () => ModifierKeys.None }; // not the real keyboard
         strip.Display(Notes, 12);
         Arrange(strip, 320);
         var popup = strip.BuildNotesMenu();

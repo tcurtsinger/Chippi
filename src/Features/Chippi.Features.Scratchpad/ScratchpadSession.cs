@@ -51,8 +51,13 @@ public sealed class ScratchpadSession : IAsyncDisposable
             _store?.Dispose();
             _store = null;
             _store = _open();
-            var document = _store.Load();
-            Set(new(document, false, false, false));
+            var stored = _store.Load();
+            // Notes from before Notes get today's times, and Recently deleted lets go of what it has kept long enough; both save.
+            var document = stored.Loaded(_time.GetUtcNow());
+            document.Validate();
+            Set(new(document, false, false, !ReferenceEquals(stored, document)));
+            if (State.HasChanges)
+                Save();
             return true;
         }
         catch
@@ -104,6 +109,7 @@ public sealed class ScratchpadSession : IAsyncDisposable
         var next = change(document);
         if (ReferenceEquals(document, next))
             return false;
+        next = next.Stamp(document, _time.GetUtcNow());
         next.Validate();
         Volatile.Write(ref _state, State with { Document = next, HasChanges = true });
         if (typing)

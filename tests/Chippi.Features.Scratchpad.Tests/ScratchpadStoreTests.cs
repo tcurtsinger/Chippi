@@ -171,12 +171,12 @@ public sealed class ScratchpadStoreTests : IDisposable
 public sealed class ScratchpadDocumentTests
 {
     [Fact]
-    public void Add_select_rename_and_delete_preserve_other_notes_and_stop_at_twelve()
+    public void Add_select_rename_and_delete_preserve_other_notes_and_stop_at_the_limit()
     {
         var document = ScratchpadDocument.Empty().Edit("First");
-        for (var i = 1; i < 12; i++)
+        for (var i = 1; i < ScratchpadDocument.MaximumNotes; i++)
             document = document.Add().Edit($"Body {i + 1}");
-        Assert.Equal(12, document.Notes.Count);
+        Assert.Equal(ScratchpadDocument.MaximumNotes, document.Notes.Count);
         Assert.Same(document, document.Add());
         document = document.Select(1).Rename("  Standup  ");
         Assert.Equal("Standup", document.Selected.Name);
@@ -184,7 +184,7 @@ public sealed class ScratchpadDocumentTests
         Assert.Same(document, document.Rename("  "));
         Assert.Throws<ArgumentOutOfRangeException>(() => document.Rename(new string('x', 41)));
         document = document.DeleteSelected();
-        Assert.Equal(11, document.Notes.Count);
+        Assert.Equal(ScratchpadDocument.MaximumNotes - 1, document.Notes.Count);
         Assert.Equal(2, document.SelectedId);
         Assert.DoesNotContain(document.Notes, n => n.Id == 1);
         document.Validate();

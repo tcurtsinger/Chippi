@@ -114,6 +114,22 @@ internal sealed class DockTile : Grid
         return tile;
     }
 
+    /// <summary>Notes: a lined page on a yellow tile, Chippi's own drawing (BundledApps draws the same for Launchpad).</summary>
+    public static DockTile Notes(DockWindow dock, DockApp app)
+    {
+        var tile = new DockTile(dock, DockNotes.Key, "Notes", null, () => dock.Controller.Menu(dock.Controller.Notes ?? app));
+        var face = new Border
+        {
+            Width = DockLayout.Icon, Height = DockLayout.Icon,
+            CornerRadius = new CornerRadius(DockLayout.Icon * 0.225),
+            Background = new LinearGradientBrush(Color.FromRgb(0xFF, 0xD8, 0x5E), Color.FromRgb(0xE8, 0xA8, 0x1C), new Point(0, 0), new Point(1, 1)),
+            Child = new LucideIcon { Data = LucideIcons.NotebookPen, Size = 26, Brush = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+        };
+        tile._art.Children.Insert(0, Scaled(face));
+        tile.Update(app);
+        return tile;
+    }
+
     /// <summary>The tile's key; it isn't a pin, so it can't be dragged, kept or removed (Settings › Dock tile hides it).</summary>
     public const string LaunchpadKey = "launchpad";
 
@@ -755,7 +771,8 @@ internal sealed class DockTile : Grid
             return;
         if (App is { } app)
         {
-            var now = (app.Key == DockFinder.Key ? _dock.Controller.Finder : _dock.Controller.Apps.FirstOrDefault(a => a.Key == app.Key)) ?? app;
+            var now = (app.Key == DockFinder.Key ? _dock.Controller.Finder : app.Key == DockNotes.Key ? _dock.Controller.Notes
+                : _dock.Controller.Apps.FirstOrDefault(a => a.Key == app.Key)) ?? app;
             if (!now.Running)
                 MarkLaunching();
             _dock.Controller.Click(now);
