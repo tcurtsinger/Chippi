@@ -908,6 +908,8 @@ internal sealed class MenuBarController : IDisposable
     {
         string text = ClockText(DateTime.Now);
         ForEach(b => b.SetClock(text));
+        if (_nc is { IsOpen: true } nc)
+            nc.View.Tick(); // the widgets' time and readings, while the panel shows
         // A feature installed or removed, a battery or a second input language that came or went: the items follow.
         RefreshItems();
         // Each second, too: an app can leave fullscreen with the same window still in front, and Windows' notice of it to

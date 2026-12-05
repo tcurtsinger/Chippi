@@ -47,6 +47,27 @@ public static class NcPlacement
 
     /// <summary>The slide's offset in DIPs at <paramref name="t"/> (0 to 1) of its 260 ms: from 380 right of its place, easing out.</summary>
     public static double Slide(double t) => 380 * Math.Pow(1 - Math.Clamp(t, 0, 1), 3);
+
+    /// <summary>
+    /// The glass's shape: each card's rectangle in the view's own coordinates (before its slide), cut to the viewport, in physical pixels
+    /// relative to the glass window. The slide moves the glass window once (<see cref="GlassBounds"/>), never the pieces.
+    /// </summary>
+    public static List<Rect> GlassPieces(IEnumerable<Rect> cards, Size viewport, double scale)
+    {
+        var pieces = new List<Rect>();
+        foreach (var card in cards)
+        {
+            var at = card;
+            at.Intersect(new Rect(viewport));
+            if (!at.IsEmpty && at.Width > 0 && at.Height > 0)
+                pieces.Add(new Rect(at.X * scale, at.Y * scale, at.Width * scale, at.Height * scale));
+        }
+        return pieces;
+    }
+
+    /// <summary>The glass window: the column moved by the slide's <paramref name="offset"/> (DIPs).</summary>
+    public static Rect GlassBounds(Rect column, double offset, double scale) =>
+        new(column.Left + offset * scale, column.Top, column.Width, column.Height);
 }
 
 /// <summary>
@@ -216,23 +237,17 @@ internal sealed class NotificationCenterWindow : Window, INcSurface
     {
         if (_glass is null || !IsOpen || _hwnd == 0)
             return;
-        double viewport = View.ActualHeight;
-        var pieces = new List<Rect>();
+        var cards = new List<Rect>();
         foreach (var piece in View.GlassPieces)
         {
             if (piece.ActualWidth <= 0 || piece.Visibility != Visibility.Visible || !View.IsAncestorOf(piece))
                 continue;
-            Rect at;
-            try { at = piece.TransformToAncestor(View).TransformBounds(new Rect(piece.RenderSize)); }
-            catch (InvalidOperationException) { continue; }
-            at.Offset(-_offset, 0); // the slide is the view's own transform
-            at.Intersect(new Rect(0, 0, View.ActualWidth, viewport));
-            if (at.IsEmpty)
-                continue;
-            pieces.Add(new Rect(at.X * _scale, at.Y * _scale, at.Width * _scale, at.Height * _scale));
+            // In the view's own coordinates: TransformToAncestor leaves out the view's RenderTransform, which is the slide.
+            try { cards.Add(piece.TransformToAncestor(View).TransformBounds(new Rect(piece.RenderSize))); }
+            catch (InvalidOperationException) { }
         }
-        var bounds = new Rect(_column.Left + _offset * _scale, _column.Top, _column.Width, _column.Height);
-        _glass.PlacePieces(_hwnd, bounds, pieces, NcView.CardRadius * _scale, show && IsVisible);
+        var pieces = NcPlacement.GlassPieces(cards, new Size(View.ActualWidth, View.ActualHeight), _scale);
+        _glass.PlacePieces(_hwnd, NcPlacement.GlassBounds(_column, _offset, _scale), pieces, NcView.CardRadius * _scale, show && IsVisible);
     }
 
     private void OnKey(object sender, KeyEventArgs e)

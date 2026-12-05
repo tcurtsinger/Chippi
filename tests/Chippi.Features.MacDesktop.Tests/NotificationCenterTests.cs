@@ -82,6 +82,24 @@ public sealed class NotificationCenterTests
     }
 
     [Fact]
+    public async Task A_notification_updated_under_its_id_shows_its_new_text_and_stays_read()
+    {
+        var source = new FakeSource();
+        source.Notes.Add(N(1, "Mail", 3, "Draft", "First"));
+        var model = new NcModel(source);
+        await model.RefreshAsync();
+        model.MarkSeen();
+        int changed = 0;
+        model.Changed += () => changed++;
+        source.Notes[0] = N(1, "Mail", 3, "Sent", "Second");
+        Assert.True(await model.RefreshAsync());
+        Assert.Equal(1, changed);
+        Assert.Equal(("Sent", "Second"), (model.Notes[0].Title, model.Notes[0].Body));
+        Assert.Equal(0, model.Unread);
+        Assert.False(await model.RefreshAsync());
+    }
+
+    [Fact]
     public async Task Reading_fills_the_groups_and_counts_what_is_unread_until_seen()
     {
         var source = new FakeSource();
@@ -227,5 +245,30 @@ public sealed class NcPlacementTests
         Assert.Equal(0, NcPlacement.Slide(1));
         Assert.Equal(0, NcPlacement.Slide(2));
         Assert.True(NcPlacement.Slide(0.5) < 380 / 2.0);
+    }
+}
+
+public sealed class NcGlassTests
+{
+    [Fact]
+    public void Halfway_through_the_slide_the_glass_sits_right_under_its_card()
+    {
+        const double scale = 1.5;
+        var column = NcPlacement.Column(new System.Windows.Rect(0, 36, 2880, 1584), scale);
+        double offset = NcPlacement.Slide(0.5);
+        var card = new System.Windows.Rect(0, 40, 360, 120); // in the view's own coordinates, as TransformToAncestor gives it
+        var bounds = NcPlacement.GlassBounds(column, offset, scale);
+        var piece = Assert.Single(NcPlacement.GlassPieces([card], new System.Windows.Size(360, 800), scale));
+
+        var glass = new System.Windows.Rect(bounds.Left + piece.Left, bounds.Top + piece.Top, piece.Width, piece.Height);
+        var drawn = new System.Windows.Rect(column.Left + (card.Left + offset) * scale, column.Top + card.Top * scale, card.Width * scale, card.Height * scale);
+        Assert.Equal(drawn, glass);
+    }
+
+    [Fact]
+    public void Only_what_shows_in_the_viewport_gets_glass()
+    {
+        var pieces = NcPlacement.GlassPieces([new(0, 700, 360, 200), new(0, 900, 360, 50)], new System.Windows.Size(360, 800), 1);
+        Assert.Equal([new System.Windows.Rect(0, 700, 360, 100)], pieces);
     }
 }

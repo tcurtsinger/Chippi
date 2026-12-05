@@ -6,6 +6,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Chippi.Features.MacDesktop.ControlCenter;
@@ -109,6 +110,46 @@ public sealed class NcViewTests
     }
 
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+    [Fact]
+    public void The_widgets_keep_time_while_open_and_the_keyboard_stays_put() => ControlCenterViewTests.OnUi(async () =>
+    {
+        var now = Now;
+        double cpu = 0.23;
+        var sources = Sources();
+        sources.Now = () => now;
+        sources.System = () => new NcSystemReading(cpu, 0.61, 0.48);
+        var (view, _, _) = await Open(new FakeSource(), sources: sources, widgets: [NcWidgets.Clock, NcWidgets.System]);
+        string Texts() => string.Join("|", Descendants(view).OfType<TextBlock>().Select(t => t.Text));
+        string before = Texts();
+        Assert.Contains(new DateTimeOffset(2026, 12, 4, 21, 0, 0, TimeSpan.Zero).ToString("t", System.Globalization.CultureInfo.CurrentCulture), before);
+        Assert.Contains("23%", before);
+
+        FocusManager.SetIsFocusScope(view, true);
+        var edit = Find<Button>(view, "Edit widgets");
+        FocusManager.SetFocusedElement(view, edit);
+
+        now = now.AddMinutes(1);
+        cpu = 0.5;
+        view.Tick();
+        Lay(view);
+        string after = Texts();
+        Assert.Contains(new DateTimeOffset(2026, 12, 4, 21, 1, 0, TimeSpan.Zero).ToString("t", System.Globalization.CultureInfo.CurrentCulture), after);
+        Assert.Contains("50%", after);
+        Assert.Same(edit, FocusManager.GetFocusedElement(view));
+        Assert.True(view.IsAncestorOf(edit));
+    });
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            yield return child;
+            foreach (var inner in Descendants(child))
+                yield return inner;
+        }
+    }
 
     [Fact]
     public void Groups_show_as_stacks_and_single_cards_over_the_widgets() => ControlCenterViewTests.OnUi(async () =>

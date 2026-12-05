@@ -54,7 +54,8 @@ public sealed class NcModel(INotificationSource source)
         if (read != _reads)
             return false; // a newer read started
         _readFailed = false;
-        bool same = Access == access && notes.Count == _notes.Count && notes.Select(n => n.Id).OrderBy(i => i).SequenceEqual(_notes.Select(n => n.Id).OrderBy(i => i));
+        // Whole notes, not ids: Windows updates a toast in place under its id (a new title or body), and the card shows the new text.
+        bool same = Access == access && notes.Count == _notes.Count && notes.OrderBy(n => n.Id).SequenceEqual(_notes.OrderBy(n => n.Id));
         Access = access;
         if (same)
             return false;

@@ -70,6 +70,8 @@ public sealed class NcView : Border
     private readonly StackPanel _column = new();
     private readonly ScrollViewer _scroll;
     private readonly List<FrameworkElement> _glass = [];
+    private readonly Dictionary<string, Border> _live = [];
+    private DateTime _day;
     private readonly Dictionary<string, ImageSource?> _icons = new(StringComparer.OrdinalIgnoreCase);
     private CcPalette _palette;
     private IReadOnlyList<string> _widgets;
@@ -198,11 +200,41 @@ public sealed class NcView : Border
         return true;
     }
 
+    /// <summary>
+    /// The widgets' readings again (the time, the load, the battery, the agents), each widget's content swapped in its own card, so nothing
+    /// that can hold the keyboard is rebuilt and focus stays where it is. The calendar redraws only when the day changes.
+    /// </summary>
+    public void Tick()
+    {
+        var day = _sources.Now().LocalDateTime.Date;
+        bool newDay = day != _day;
+        _day = day;
+        foreach (var (id, inner) in _live)
+        {
+            if (id == NcWidgets.Calendar && !newDay)
+                continue;
+            FrameworkElement? content = id switch
+            {
+                NcWidgets.Calendar => CalendarWidget(),
+                NcWidgets.System => SystemWidget(),
+                NcWidgets.Agents => AgentsWidget(),
+                NcWidgets.Battery => BatteryWidget(),
+                NcWidgets.Clock => ClockWidget(),
+                _ => null,
+            };
+            if (content is not null)
+                inner.Child = content;
+        }
+        GlassMoved?.Invoke();
+    }
+
     // ----- Drawing -----
 
     public void Render()
     {
         _glass.Clear();
+        _live.Clear();
+        _day = _sources.Now().LocalDateTime.Date;
         _column.Children.Clear();
         RenderNotifications();
         RenderWidgets();
@@ -532,6 +564,8 @@ public sealed class NcView : Border
         if (content is null || NcWidgets.Find(id) is not { } info)
             return null;
         var inner = new Border { Padding = new Thickness(12), Child = content, MinHeight = info.Wide ? 0 : 150 };
+        if (id != NcWidgets.NowPlaying) // Now Playing's row keeps itself current
+            _live[id] = inner;
         var card = Card(inner);
         AutomationProperties.SetName(card, info.Name);
         if (_editing is null)
