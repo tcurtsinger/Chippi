@@ -125,7 +125,12 @@ public sealed class ScreenTests
             Shoot(rig, "aa");
             rig.View.HideOverlay();
 
-            rig.View.ShowNoteMenu(rig.Session.State.Document!.Notes[3].Id, new Point(620, 330));
+            // Where a right-click on the row puts it: the row of a note in the middle pane, not the editor.
+            var target = rig.Session.State.Document!.Notes[3].Id;
+            var at = rig.View.RowPoint(target);
+            Assert.NotNull(at);
+            Assert.InRange(at!.Value.X, 210, 510);
+            rig.View.ShowNoteMenu(target, at.Value);
             Shoot(rig, "rc");
             rig.View.HideOverlay();
 
@@ -242,6 +247,90 @@ public sealed class ScreenTests
             if (Timings is not null)
                 File.AppendAllText(Timings, $"open with 500 notes: {open:0} ms; switch notes: median {switches[switches.Count / 2]:0.0} ms, max {switches[^1]:0.0} ms; keystroke in a 2,000-line note: median {keys[keys.Count / 2]:0.0} ms, max {keys[^1]:0.0} ms{Environment.NewLine}");
             Assert.InRange(switches[switches.Count / 2], 0, 1000);
+        }
+        finally { WpfTestThread.Wait(rig.DisposeAsync().AsTask()); }
+    });
+
+    [Fact]
+    public void Empty_deletes_only_the_notes_its_question_counted() => WpfTestThread.Run(() =>
+    {
+        var rig = Open();
+        try
+        {
+            rig.View.Go(Place.Deleted);
+            int counted = rig.Session.State.Document!.Deleted.Count;
+            rig.View.AskEmpty();
+            // The island deletes note B while "Delete N notes?" is open.
+            long b = rig.Session.State.Document!.Notes.Last().Id;
+            WpfTestThread.Wait(rig.Session.ChangeAsync(d => d.Delete(b)));
+            Assert.Equal(counted + 1, rig.Session.State.Document!.Deleted.Count);
+            rig.View.AskConfirm!.Press();
+            rig.Settle(rig.Session.FlushAsync());
+            var left = Assert.Single(rig.Store.Saved.Deleted);
+            Assert.Equal(b, left.Id);
+            rig.Settle(rig.View.Model.Restore(b));
+            Assert.Contains(rig.Store.Saved.Notes, n => n.Id == b);
+        }
+        finally { WpfTestThread.Wait(rig.DisposeAsync().AsTask()); }
+    });
+
+    [Fact]
+    public void A_failed_write_after_a_folder_rename_or_with_no_note_left_shows_Save_failed_until_Retry() => WpfTestThread.Run(() =>
+    {
+        var rig = Open();
+        try
+        {
+            var doc = rig.Session.State.Document!;
+            var ideas = doc.Folders.Single(f => f.Name == "Ideas").Id;
+            rig.Store.FailWrite = true;
+            rig.Settle(rig.View.Model.RenameFolder(ideas, "Someday"));
+            Assert.True(rig.View.Model.SaveFailed);
+            Assert.True(rig.View.SaveFailedShown);
+            rig.Store.FailWrite = false;
+            rig.Settle(rig.View.Model.Retry());
+            Assert.False(rig.View.SaveFailedShown);
+            Assert.Equal("Someday", rig.Store.Saved.Folders.Single(f => f.Id == ideas).Name);
+
+            // Deleting every note in a folder leaves none selected; a failed write still shows.
+            rig.View.Go(Place.In(ideas));
+            rig.Store.FailWrite = true;
+            foreach (var note in rig.Session.State.Document!.Notes.Where(n => n.Folder == ideas).ToArray())
+                rig.Settle(rig.View.Model.Delete(note.Id));
+            Assert.Null(rig.View.Model.Selected);
+            Assert.True(rig.View.SaveFailedShown);
+            rig.Store.FailWrite = false;
+            rig.Settle(rig.View.Model.Retry());
+            Assert.False(rig.View.SaveFailedShown);
+        }
+        finally { WpfTestThread.Wait(rig.DisposeAsync().AsTask()); }
+    });
+
+    [Fact]
+    public void Restore_is_off_at_500_live_notes_and_on_again_once_there_is_room() => WpfTestThread.Run(() =>
+    {
+        var time = ModelTests.Noon();
+        var d = ScratchpadDocument.Empty().Edit("Gone soon").Add(ScratchpadSurface.Notes, 0, "Second");
+        d = d.Delete(1);
+        while (d.Notes.Count < ScratchpadDocument.MaximumNotes)
+            d = d.Add(ScratchpadSurface.Notes, 0, $"Note {d.Notes.Count}");
+        var rig = Open(d.Loaded(time.GetUtcNow()));
+        try
+        {
+            rig.View.Go(Place.Deleted);
+            rig.Lay();
+            Assert.False(rig.View.RestoreButton!.IsEnabled);
+            rig.View.ShowNoteMenu(1, new Point(300, 100));
+            Assert.False(rig.View.MenuShown!.Single(r => r.Name == "Restore").Enabled);
+            rig.View.HideOverlay();
+            Assert.Single(rig.Session.State.Document!.Deleted); // still there
+
+            WpfTestThread.Wait(rig.Session.ChangeAsync(x => x.Delete(x.Notes.Last().Id))); // a blank-ish note goes: room for one
+            rig.View.Redraw();
+            rig.Lay();
+            Assert.True(rig.View.RestoreButton!.IsEnabled);
+            rig.View.RestoreButton.Press();
+            rig.Settle(rig.Session.FlushAsync());
+            Assert.Contains(rig.Store.Saved.Notes, n => n.Id == 1 && n.Text == "Gone soon");
         }
         finally { WpfTestThread.Wait(rig.DisposeAsync().AsTask()); }
     });

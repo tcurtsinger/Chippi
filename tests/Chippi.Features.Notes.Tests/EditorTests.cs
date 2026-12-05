@@ -223,7 +223,8 @@ public sealed class EditorTests
     public void Shot() => WpfTestThread.Run(() =>
     {
         bool light = WpfTestThread.ShotsTheme == "Light";
-        var editor = Laid(MockNote, 700, 420, light);
+        // The mock's note, plus a fenced block: its fence lines show dimmed, the lines inside in monospace.
+        var editor = Laid(MockNote + "\n```\nwinget upgrade --all\n```", 700, 420, light);
         editor.Highlight = "Spotlight";
         ((Border)editor.Parent).Child = null;
         var host = new Border { Background = NotesPalette.For(light).Window, Padding = new Thickness(60, 20, 60, 20), Child = editor, Width = 820, Height = 460 };

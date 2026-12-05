@@ -164,6 +164,9 @@ internal sealed class MarkdownColorizer(NoteEditor editor) : DocumentColorizingT
         var style = editor.StyleOf(line);
         var palette = editor.Palette;
         int start = line.Offset, end = line.EndOffset;
+        // The first line with text is the note's title, as the list shows it, with or without "# ".
+        if (style.Kind == LineKind.Body && line.LineNumber == editor.TitleLine)
+            style = style with { Kind = LineKind.Title };
         switch (style.Kind)
         {
             case LineKind.Title:

@@ -248,8 +248,11 @@ internal sealed class NotesView : Grid
 
     private void ShowNote(ScratchpadNote? note, ScratchpadDocument? doc)
     {
-        _doc.Visibility = note is null ? Visibility.Collapsed : Visibility.Visible;
-        _noteless.Visibility = note is null && doc is not null ? Visibility.Visible : Visibility.Collapsed;
+        // A failed write shows even with no note left selected (the last one in a folder deleted, a folder renamed).
+        bool failed = _model.SaveFailed;
+        _doc.Visibility = note is null && !failed ? Visibility.Collapsed : Visibility.Visible;
+        _editor.Visibility = note is null ? Visibility.Hidden : Visibility.Visible;
+        _noteless.Visibility = note is null && doc is not null && !failed ? Visibility.Visible : Visibility.Collapsed;
         if (_model.LoadFailed)
         {
             _noteless.Text = "Load failed";
@@ -258,6 +261,9 @@ internal sealed class NotesView : Grid
         if (note is null)
         {
             _shownId = -1;
+            _dateRow.Children.Clear();
+            if (failed)
+                DrawFailed();
             return;
         }
         _showing = true;
@@ -280,19 +286,32 @@ internal sealed class NotesView : Grid
     private void DrawDate(ScratchpadNote note)
     {
         _dateRow.Children.Clear();
-        if (note.DeletedAt is not null)
+        RestoreButton = null;
+        if (_model.SaveFailed)
+            DrawFailed();
+        else if (note.DeletedAt is not null)
         {
             _dateRow.Children.Add(Parts.Text(_model.NoteDate(note), 12, _p.Text2));
-            _dateRow.Children.Add(Pill("Restore", () => _ = _model.Restore(note.Id).ContinueWith(_ => Dispatcher.BeginInvoke(Redraw))));
-        }
-        else if (_model.SaveFailed)
-        {
-            _dateRow.Children.Add(Parts.Text("Save failed", 12, _p.Failed));
-            _dateRow.Children.Add(Pill("Retry", () => _ = RetryAsync()));
+            var restore = Pill("Restore", () => _ = Then(_model.Restore(note.Id)));
+            restore.IsEnabled = _model.CanRestore; // no room at 500 live notes: the note stays in Recently deleted
+            RestoreButton = restore;
+            _dateRow.Children.Add(restore);
         }
         else
             _dateRow.Children.Add(Parts.Text(_model.NoteDate(note), 12, _p.Text2));
     }
+
+    private void DrawFailed()
+    {
+        _dateRow.Children.Add(Parts.Text("Save failed", 12, _p.Failed));
+        _dateRow.Children.Add(Pill("Retry", () => _ = RetryAsync()));
+    }
+
+    /// <summary>Whether "Save failed" with Retry shows, for tests.</summary>
+    internal bool SaveFailedShown => _doc.Visibility == Visibility.Visible && _dateRow.Children.OfType<TextBlock>().Any(t => t.Text == "Save failed");
+
+    /// <summary>The detail pane's Restore, for tests; null when it isn't shown.</summary>
+    internal FlatButton? RestoreButton { get; private set; }
 
     private FlatButton Pill(string text, Action click)
     {
@@ -557,7 +576,7 @@ internal sealed class NotesView : Grid
             return;
         if (doc.Deleted.FirstOrDefault(n => n.Id == id) is { } gone)
         {
-            ShowMenu(at, [new MenuRow("Restore", () => _ = Then(_model.Restore(gone.Id)))]);
+            ShowMenu(at, [new MenuRow("Restore", () => _ = Then(_model.Restore(gone.Id)), Enabled: _model.CanRestore)]);
             return;
         }
         if (doc.Notes.FirstOrDefault(n => n.Id == id) is not { } note)
@@ -589,8 +608,34 @@ internal sealed class NotesView : Grid
 
     internal sealed record MenuRow(string Name, Action Act, TextBlock? Look = null, bool Lit = false, bool Submenu = false, bool Enabled = true);
 
+    /// <summary>The menu that shows, for tests; null when none does.</summary>
+    internal IReadOnlyList<MenuRow>? MenuShown { get; private set; }
+
+    /// <summary>Where a right-click on the note's row lands (its middle, toward the right), in this view; null when its row isn't in view.</summary>
+    internal Point? RowPoint(long id)
+    {
+        foreach (var row in Descendants(_list).OfType<Border>())
+        {
+            if (row.Tag is long tag && tag == id && row.ActualWidth > 0)
+                return row.TranslatePoint(new Point(row.ActualWidth * 0.6, row.ActualHeight / 2), this);
+        }
+        return null;
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            yield return child;
+            foreach (var deeper in Descendants(child))
+                yield return deeper;
+        }
+    }
+
     internal void ShowMenu(Point at, IReadOnlyList<MenuRow> rows)
     {
+        MenuShown = rows;
         var panel = new StackPanel();
         foreach (var row in rows)
         {
@@ -639,10 +684,12 @@ internal sealed class NotesView : Grid
 
     internal void AskEmpty()
     {
-        int count = _model.Document?.Deleted.Count ?? 0;
+        // The notes counted now are the only ones Delete removes: one deleted while the question is open stays recoverable.
+        var ids = _model.DeletedIds();
+        int count = ids.Count;
         if (count == 0)
             return;
-        Ask(count == 1 ? "Delete 1 note?" : $"Delete {count} notes?", () => _ = Then(_model.Empty()));
+        Ask(count == 1 ? "Delete 1 note?" : $"Delete {count} notes?", () => _ = Then(_model.Empty(ids)));
     }
 
     private void AskDeleteFolder(SideRow row) => Ask($"Delete {row.Name}?", () => _ = DeleteFolderAsync(row.Place.Folder));
@@ -713,6 +760,7 @@ internal sealed class NotesView : Grid
     {
         _overlay.Children.Clear();
         AskConfirm = null;
+        MenuShown = null;
     }
 
     // ----- Helpers -----

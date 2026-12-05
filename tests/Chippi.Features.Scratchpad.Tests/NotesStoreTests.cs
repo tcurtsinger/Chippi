@@ -184,6 +184,40 @@ public sealed class NotesStoreTests : IDisposable
     }
 
     [Fact]
+    public void Recently_deleted_never_evicts_a_note_before_its_30_days_501_deletions_survive_a_reload()
+    {
+        var document = ScratchpadDocument.Empty().Edit("Stays");
+        for (int i = 0; i < 501; i++)
+        {
+            var before = document;
+            document = document.Add(ScratchpadSurface.Notes, 0, $"Deleted {i}");
+            document = document.Delete(document.NotesSelectedId).Stamp(before, Now);
+        }
+        Assert.Equal(501, document.Deleted.Count);
+        using (var store = new ScratchpadStore(DatabasePath, new TestProtector()))
+        {
+            store.Load();
+            store.Save(document);
+        }
+        using var reopened = new ScratchpadStore(DatabasePath, new TestProtector());
+        var read = reopened.Load().Loaded(Now.AddDays(29));
+        Assert.Equal(501, read.Deleted.Count);
+        Assert.Equal("Deleted 0", read.Deleted[0].Text);
+        Assert.Empty(read.Loaded(Now.AddDays(31)).Deleted); // and they go once their 30 days are up
+    }
+
+    [Fact]
+    public void Emptying_by_ids_keeps_a_note_deleted_after_the_question_opened()
+    {
+        var document = ScratchpadDocument.Empty().Edit("Live").Add(ScratchpadSurface.Notes, 0, "A").Add(ScratchpadSurface.Notes, 0, "B");
+        document = document.Delete(2);
+        var asked = document.Deleted.Select(n => n.Id).ToHashSet();
+        document = document.Delete(3).EmptyDeleted(asked);
+        Assert.Equal(3, Assert.Single(document.Deleted).Id);
+        Assert.Contains(document.Restore(3).Notes, n => n.Id == 3);
+    }
+
+    [Fact]
     public void Duplicate_copies_the_text_and_folder_next_to_it_under_a_free_name()
     {
         var document = ScratchpadDocument.Empty().Edit("Agenda").AddFolder(out var work).Move(1, work).Add(ScratchpadSurface.Notes, 0, "Other");

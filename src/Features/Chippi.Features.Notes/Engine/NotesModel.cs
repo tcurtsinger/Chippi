@@ -37,7 +37,7 @@ public sealed class NotesModel
     private readonly TimeProvider _time;
     private readonly Dictionary<long, (string Text, string Title, string Preview)> _read = [];
     private long _deletedSelected;
-    private bool _typedHere;
+    private bool _changedHere;
 
     public NotesModel(ScratchpadSession session, TimeProvider? time = null)
     {
@@ -58,8 +58,14 @@ public sealed class NotesModel
 
     public bool LoadFailed => _session.State.LoadFailed;
 
-    /// <summary>"Save failed" shows in this window only when it was typed in since the last good save.</summary>
-    public bool SaveFailed => _typedHere && _session.State.SaveFailed;
+    /// <summary>
+    /// "Save failed" shows in this window only when it changed something since the last good save: typing, or any action here (a
+    /// folder renamed, a note moved, one deleted with nothing left selected).
+    /// </summary>
+    public bool SaveFailed => _changedHere && _session.State.SaveFailed;
+
+    /// <summary>Whether Restore has room: off at 500 live notes, on again once one goes.</summary>
+    public bool CanRestore => Document?.CanRestore == true;
 
     /// <summary>The selected note: a live one, or in Recently deleted, a deleted one; null when the list is empty.</summary>
     public ScratchpadNote? Selected
@@ -234,12 +240,19 @@ public sealed class NotesModel
             _deletedSelected = id;
             return Task.CompletedTask;
         }
-        return _session.ChangeAsync(d => d.Select(ScratchpadSurface.Notes, id));
+        return Change(d => d.Select(ScratchpadSurface.Notes, id));
+    }
+
+    // Every change this window makes goes through here, so a write that fails shows Save failed here.
+    private Task<bool> Change(Func<ScratchpadDocument, ScratchpadDocument> change)
+    {
+        _changedHere = true;
+        return _session.ChangeAsync(change);
     }
 
     public Task Edit(long id, string text)
     {
-        _typedHere = true;
+        _changedHere = true;
         return _session.EditAsync(id, text);
     }
 
@@ -252,7 +265,7 @@ public sealed class NotesModel
             Go(Place.All);
         long folder = Place.Kind == PlaceKind.Folder ? Place.Folder : 0;
         bool pin = Place.Kind == PlaceKind.Pinned;
-        return await _session.ChangeAsync(d =>
+        return await Change(d =>
         {
             var added = d.Add(ScratchpadSurface.Notes, folder, "");
             return pin && !ReferenceEquals(added, d) ? added.Pin(added.NotesSelectedId, true) : added;
@@ -262,32 +275,36 @@ public sealed class NotesModel
     public bool CanAdd => Document is { } doc && doc.Notes.Count < ScratchpadDocument.MaximumNotes;
 
     /// <summary>To Recently deleted, no question; for a deleted note nothing (Empty removes them).</summary>
-    public Task Delete(long id) => _session.ChangeAsync(d => d.Delete(id));
+    public Task Delete(long id) => Change(d => d.Delete(id));
 
-    public Task Restore(long id) => _session.ChangeAsync(d => d.Restore(id));
+    public Task Restore(long id) => Change(d => d.Restore(id));
 
-    public Task Empty() => _session.ChangeAsync(d => d.EmptyDeleted());
+    /// <summary>What Empty would delete, taken when its question opens.</summary>
+    public IReadOnlyList<long> DeletedIds() => Document?.Deleted.Select(n => n.Id).ToArray() ?? [];
 
-    public Task Pin(long id, bool pinned) => _session.ChangeAsync(d => d.Pin(id, pinned));
+    /// <summary>Empty: deletes only <paramref name="ids"/> (the notes its question counted), never one deleted since.</summary>
+    public Task Empty(IReadOnlyList<long> ids) => Change(d => d.EmptyDeleted(ids.ToHashSet()));
 
-    public Task Move(long id, long folder) => _session.ChangeAsync(d => d.Move(id, folder));
+    public Task Pin(long id, bool pinned) => Change(d => d.Pin(id, pinned));
 
-    public Task Duplicate(long id) => _session.ChangeAsync(d => d.Duplicate(ScratchpadSurface.Notes, id));
+    public Task Move(long id, long folder) => Change(d => d.Move(id, folder));
+
+    public Task Duplicate(long id) => Change(d => d.Duplicate(ScratchpadSurface.Notes, id));
 
     public async Task<long> AddFolder()
     {
         long id = 0;
-        await _session.ChangeAsync(d => d.AddFolder(out id));
+        await Change(d => d.AddFolder(out id));
         return id;
     }
 
-    public Task RenameFolder(long id, string name) => _session.ChangeAsync(d => d.RenameFolder(id, name));
+    public Task RenameFolder(long id, string name) => Change(d => d.RenameFolder(id, name));
 
     public async Task DeleteFolder(long id)
     {
         if (Place == Place.In(id))
             Go(Place.All);
-        await _session.ChangeAsync(d => d.DeleteFolder(id));
+        await Change(d => d.DeleteFolder(id));
     }
 
     /// <summary>Retry after "Save failed": writes again; on success the message goes.</summary>
@@ -295,7 +312,7 @@ public sealed class NotesModel
     {
         bool saved = await _session.FlushAsync();
         if (saved)
-            _typedHere = false;
+            _changedHere = false;
         return saved;
     }
 
@@ -303,6 +320,6 @@ public sealed class NotesModel
     public void Saw(ScratchpadState state)
     {
         if (!state.SaveFailed && !state.HasChanges)
-            _typedHere = false;
+            _changedHere = false;
     }
 }

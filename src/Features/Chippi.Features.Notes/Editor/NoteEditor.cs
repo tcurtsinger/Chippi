@@ -26,6 +26,7 @@ internal sealed class NoteEditor : TextEditor
     private static readonly Uri Theme = new("/ICSharpCode.AvalonEdit;component/themes/generic.xaml", UriKind.Relative);
 
     private bool[] _inCode = [];
+    private int _titleLine;
     private bool _codeStale = true;
     private string? _highlight;
 
@@ -93,9 +94,10 @@ internal sealed class NoteEditor : TextEditor
     private void OnDocumentChanged()
     {
         var before = _inCode;
+        int title = _titleLine;
         _codeStale = true;
-        // A fence typed or removed restyles every line under it.
-        if (!CodeLinesNow().AsSpan().SequenceEqual(before))
+        // A fence typed or removed restyles every line under it; a new first line moves the title.
+        if (!CodeLinesNow().AsSpan().SequenceEqual(before) || _titleLine != title)
             TextArea.TextView.Redraw();
     }
 
@@ -106,15 +108,40 @@ internal sealed class NoteEditor : TextEditor
         var document = Document;
         var inCode = new bool[document.LineCount];
         bool open = false;
+        _titleLine = 0;
         foreach (var line in document.Lines)
         {
             inCode[line.LineNumber - 1] = open;
+            if (_titleLine == 0 && !open && HasText(document, line))
+                _titleLine = line.LineNumber;
             if (IsFenceLine(document, line))
                 open = !open;
         }
         _inCode = inCode;
         _codeStale = false;
         return inCode;
+    }
+
+    private static bool HasText(TextDocument document, DocumentLine line)
+    {
+        for (int at = line.Offset; at < line.EndOffset; at++)
+        {
+            if (!char.IsWhiteSpace(document.GetCharAt(at)))
+                return !IsFenceLine(document, line);
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The note's title line: its first line with text, which shows as a title even without <c># </c>, as in the list (0 for none).
+    /// </summary>
+    public int TitleLine
+    {
+        get
+        {
+            CodeLinesNow();
+            return _titleLine;
+        }
     }
 
     private static bool IsFenceLine(TextDocument document, DocumentLine line)

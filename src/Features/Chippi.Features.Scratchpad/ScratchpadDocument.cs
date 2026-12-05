@@ -35,6 +35,12 @@ public sealed record ScratchpadDocument(long SelectedId, IReadOnlyList<Scratchpa
     public const int MaximumNameLength = 40;
     public const int MaximumFolders = 100;
 
+    /// <summary>
+    /// A bound on Recently deleted only against a broken file: deleting never evicts a note before its 30 days (the 500 limit is for
+    /// live notes), and at this many a delete is refused rather than losing one.
+    /// </summary>
+    public const int MaximumDeleted = 100_000;
+
     /// <summary>How long Recently deleted keeps a note.</summary>
     public static readonly TimeSpan KeepDeleted = TimeSpan.FromDays(30);
 
@@ -63,7 +69,7 @@ public sealed record ScratchpadDocument(long SelectedId, IReadOnlyList<Scratchpa
 
     public void Validate()
     {
-        if (Notes is null || Notes.Count is < 1 or > MaximumNotes || Deleted is null || Deleted.Count > MaximumNotes ||
+        if (Notes is null || Notes.Count is < 1 or > MaximumNotes || Deleted is null || Deleted.Count > MaximumDeleted ||
             Folders is null || Folders.Count > MaximumFolders ||
             Notes.Concat(Deleted).Any(n => n is null || n.Id <= 0 || string.IsNullOrWhiteSpace(n.Name) ||
                 n.Name.Length > MaximumNameLength || n.Text is null || n.Folder < 0) ||
@@ -159,7 +165,10 @@ public sealed record ScratchpadDocument(long SelectedId, IReadOnlyList<Scratchpa
             return this;
         var note = Notes[index];
         var highestId = HighestId();
-        var deleted = string.IsNullOrWhiteSpace(note.Text) ? Deleted : Keep(Deleted.Append(note with { DeletedAt = null, Pinned = false }));
+        bool blank = string.IsNullOrWhiteSpace(note.Text);
+        if (!blank && Deleted.Count >= MaximumDeleted)
+            return this;
+        var deleted = blank ? Deleted : Array.AsReadOnly(Deleted.Append(note with { DeletedAt = null, Pinned = false }).ToArray());
         if (Notes.Count == 1)
         {
             var replacement = checked(highestId + 1);
@@ -205,6 +214,18 @@ public sealed record ScratchpadDocument(long SelectedId, IReadOnlyList<Scratchpa
     }
 
     public ScratchpadDocument EmptyDeleted() => Deleted.Count == 0 ? this : this with { Deleted = [], LastIssuedId = HighestId() };
+
+    /// <summary>Removes only these notes from Recently deleted: the ones Empty asked about, not any deleted since.</summary>
+    public ScratchpadDocument EmptyDeleted(IReadOnlyCollection<long> ids)
+    {
+        if (!Deleted.Any(n => ids.Contains(n.Id)))
+            return this;
+        return this with { Deleted = Array.AsReadOnly(Deleted.Where(n => !ids.Contains(n.Id)).ToArray()), LastIssuedId = HighestId() };
+    }
+
+    /// <summary>Whether Restore has room: false at <see cref="MaximumNotes"/> live notes.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanRestore => Notes.Count < MaximumNotes;
 
     public ScratchpadDocument Pin(long id, bool pinned)
     {
@@ -337,12 +358,6 @@ public sealed record ScratchpadDocument(long SelectedId, IReadOnlyList<Scratchpa
         while (names.Contains($"Note {number}"))
             number++;
         return $"Note {number}";
-    }
-
-    private static IReadOnlyList<ScratchpadNote> Keep(IEnumerable<ScratchpadNote> deleted)
-    {
-        var all = deleted.ToArray();
-        return Array.AsReadOnly(all.Length <= MaximumNotes ? all : all[^MaximumNotes..]);
     }
 
     private long HighestId() => Math.Max(LastIssuedId, Math.Max(
