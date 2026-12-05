@@ -175,3 +175,37 @@ public sealed class NotificationCenterTests
         Assert.Equal(2, model.Notes.Count);
     }
 }
+
+public sealed class NcWidgetTests
+{
+    private static bool All(string _) => true;
+
+    [Fact]
+    public void Widgets_without_their_feature_media_or_battery_are_not_offered()
+    {
+        Func<string, bool> running = f => f == "system-monitor";
+        Assert.True(NcWidgets.Available(NcWidgets.System, running, media: false, battery: false));
+        Assert.False(NcWidgets.Available(NcWidgets.Agents, running, false, false));
+        Assert.False(NcWidgets.Available(NcWidgets.NowPlaying, running, false, false));
+        Assert.True(NcWidgets.Available(NcWidgets.NowPlaying, running, true, false));
+        Assert.False(NcWidgets.Available(NcWidgets.Battery, running, false, false));
+        Assert.True(NcWidgets.Available(NcWidgets.Calendar, running, false, false));
+        Assert.False(NcWidgets.Available("weather", running, true, true));
+
+        var showing = NcWidgets.Showing(null, id => NcWidgets.Available(id, running, false, false));
+        Assert.Equal([NcWidgets.Calendar, NcWidgets.System], showing);
+        Assert.Equal([NcWidgets.Clock], NcWidgets.Addable(showing, id => NcWidgets.Available(id, running, false, false)).Select(w => w.Id));
+    }
+
+    [Fact]
+    public void An_edit_keeps_a_hidden_widget_in_its_place_for_when_its_feature_returns()
+    {
+        IReadOnlyList<string> saved = [NcWidgets.Calendar, NcWidgets.Agents, NcWidgets.System];
+        var before = NcWidgets.Showing(saved, id => id != NcWidgets.Agents);
+        Assert.Equal([NcWidgets.Calendar, NcWidgets.System], before);
+        var edited = NcWidgets.Move(before, NcWidgets.System, 0);
+        Assert.Equal([NcWidgets.System, NcWidgets.Calendar, NcWidgets.Agents, NcWidgets.Clock], NcWidgets.Save(saved, before, [.. edited, NcWidgets.Clock]));
+        Assert.Equal(before, NcWidgets.Move(before, "nope", 1));
+        Assert.Equal([NcWidgets.Calendar, NcWidgets.System], NcWidgets.Showing([NcWidgets.Calendar, NcWidgets.Calendar, "weather", NcWidgets.System], All));
+    }
+}
