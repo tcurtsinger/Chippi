@@ -122,6 +122,28 @@ public sealed class MacDesktopModule : IFeatureModule
     /// <summary>What the island's side gives Control Center (its switches, levels, media row, outputs); set by Chippi.App.</summary>
     public global::Chippi.Features.MacDesktop.ControlCenter.CcSources ControlCenter { get; } = new();
 
+    /// <summary>What Chippi gives Notification Center's widgets (media, System, agents, battery); set by Chippi.App.</summary>
+    public global::Chippi.Features.MacDesktop.NotificationCenter.NcSources NotificationCenter { get; } = new();
+
+    private TimeZoneInfo ClockZone()
+    {
+        if (Settings.NcClockZone is { Length: > 0 } id)
+        {
+            try { return TimeZoneInfo.FindSystemTimeZoneById(id); }
+            catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException) { }
+        }
+        return TimeZoneInfo.Utc;
+    }
+
+    private async Task SaveNcWidgetsAsync(IReadOnlyList<string> list)
+    {
+        try { await ApplyAsync(Settings with { NcWidgets = list }); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            Log.Warn("Notification Center: saving the widgets failed", ex);
+        }
+    }
+
     /// <summary>Control Center's tiles as they show now, in order.</summary>
     public IReadOnlyList<string> ControlTilesShown => _shell is null ? [] : Chippi.Features.MacDesktop.ControlCenter.CcTiles.Shown(Settings.ControlTiles, TileAvailable);
 
@@ -222,6 +244,16 @@ public sealed class MacDesktopModule : IFeatureModule
         // Only the real profile's Chippi switches the real radios and theme; dev profiles and tests get fakes.
         _shell.System = Chippi.Features.MacDesktop.ControlCenter.CcSystem.For(devProfile: !_canTakeTaskbar());
         _shell.EditControlCenter = () => context.OpenSettingsPage("module:" + Id);
+        // Only the real profile reads Windows' notifications; a dev run does only when Travis approves it.
+        _shell.Notifications = _canTakeTaskbar() || Environment.GetEnvironmentVariable("CHIPPI_NOTIFICATIONS_LIVE") == "1"
+            ? new Chippi.Features.MacDesktop.NotificationCenter.WindowsNotifications()
+            : new Chippi.Features.MacDesktop.NotificationCenter.QuietNotifications();
+        NotificationCenter.Running = context.IsFeatureRunning;
+        NotificationCenter.ClockZone = ClockZone;
+        _shell.NcSources = NotificationCenter;
+        _shell.NcWidgets = () => Settings.NcWidgets;
+        _shell.SaveNcWidgets = list => _ = SaveNcWidgetsAsync(list);
+        _shell.NcUnreadCount = () => Settings.NcUnreadCount;
         _shell.MissionControl = () => ToggleMission();
         _shell.ForceQuit = () => ToggleForceQuit();
         _shell.ForceQuitKeys = () => _forceQuitKey?.Held?.ToString();
@@ -498,6 +530,17 @@ public sealed class MacDesktopModule : IFeatureModule
     /// <summary>Settings › macOS shell › Launchpad › Layout › Reset: A to Z again.</summary>
     public string? ResetLaunchpad() => SaveLaunchpadOrder(null);
 
+    /// <summary>Settings › macOS shell › Notification Center: the unread count and the Clock widget's zone; "Save failed" when the file won't take it.</summary>
+    public string? SetNotifications(Func<MacDesktopSettings, MacDesktopSettings> change)
+    {
+        try { _ = ApplyAsync(change(Settings)); return null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            Log.Warn("Notification Center: saving the settings failed", ex);
+            return "Save failed";
+        }
+    }
+
     public string? SetLaunchpadTile(bool on)
     {
         try { _ = ApplyAsync(Settings with { LaunchpadTile = on }); return null; }
@@ -627,6 +670,9 @@ public sealed class MacDesktopModule : IFeatureModule
                 break;
             case CornerAction.ControlCenter:
                 _menuBar?.ToggleControlCenterOn(monitor);
+                break;
+            case CornerAction.NotificationCenter:
+                _menuBar?.ToggleNotificationCenterOn(monitor);
                 break;
             case CornerAction.LockScreen:
                 PowerActions.Lock();

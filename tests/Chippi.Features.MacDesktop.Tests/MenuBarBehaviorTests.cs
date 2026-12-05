@@ -687,6 +687,84 @@ public sealed class MenuBarOffscreenTests
     }
 
     [Fact]
+    public void TheClockOpensNotificationCenterAndReadsWindowsOnlyAsOftenAsItNeeds() => OnBar((shell, controller) =>
+    {
+        var source = new NotificationCenterTests.FakeSource();
+        source.Notes.Add(NotificationCenterTests.N(1, "Mail", 2));
+        shell.Notifications = source;
+        bool unread = false;
+        shell.NcUnreadCount = () => unread;
+        var surface = new FakeNcSurface();
+        controller.MakeNotificationCenter = (model, _) => surface.With(model);
+        nint main = Chippi.UI.Displays.DisplayCatalog.Main;
+
+        // Closed and the count off: Windows isn't read.
+        controller.SyncNotificationPolling();
+        Assert.Null(controller.NotificationPoll);
+
+        controller.Press(MenuBarController.Clock);
+        Assert.Equal([main], surface.Opened);
+        Assert.Equal(TimeSpan.FromSeconds(1.5), controller.NotificationPoll);
+
+        // The clock again closes it and gives the keyboard back; Control Center or another item closes it too.
+        controller.Press(MenuBarController.Clock);
+        Assert.Equal([true], surface.Hidden);
+        Assert.Null(controller.NotificationPoll);
+        var cc = new FakeSurface();
+        controller.MakeControlCenter = (model, _) => cc.With(model);
+        controller.Press(MenuBarController.Clock);
+        controller.Press(BarItems.Controls);
+        Assert.False(surface.IsOpen);
+        Assert.True(cc.IsOpen);
+        controller.Press(MenuBarController.Clock); // and it closes Control Center
+        Assert.False(cc.IsOpen);
+        Assert.True(surface.IsOpen);
+        controller.Press(BarItems.Microphone);
+        Assert.False(surface.IsOpen);
+
+        // With the unread count on, closed, it's read every 5 s.
+        unread = true;
+        controller.SyncNotificationPolling();
+        Assert.Equal(TimeSpan.FromSeconds(5), controller.NotificationPoll);
+    });
+
+    /// <summary>Notification Center without a window: what the bar asked of it.</summary>
+    private sealed class FakeNcSurface : Chippi.Features.MacDesktop.NotificationCenter.INcSurface
+    {
+        public readonly List<nint> Opened = [];
+        public readonly List<bool> Hidden = [];
+        private Chippi.Features.MacDesktop.NotificationCenter.NcView? _view;
+
+        public FakeNcSurface With(Chippi.Features.MacDesktop.NotificationCenter.NcModel model)
+        {
+            _view = new(model, new(), new Chippi.Features.MacDesktop.ControlCenter.CcPalette(false, true), null);
+            return this;
+        }
+
+        public bool IsOpen { get; private set; }
+        public nint Monitor { get; private set; }
+        public Chippi.Features.MacDesktop.NotificationCenter.NcView View => _view!;
+        public event Action? Shut;
+
+        public void Open(nint monitor)
+        {
+            Opened.Add(monitor);
+            (IsOpen, Monitor) = (true, monitor);
+        }
+
+        public void Hide(bool giveBack)
+        {
+            if (!IsOpen)
+                return;
+            IsOpen = false;
+            Hidden.Add(giveBack);
+            Shut?.Invoke();
+        }
+
+        public void Close() => IsOpen = false;
+    }
+
+    [Fact]
     public void AStateRidesBesideTheIslandUnlessTheBarHasItsIconOrTheIslandShowsIt()
     {
         var all = new BarStates(MicMuted: true, Awake: true, AgentWorking: true, Recording: null);

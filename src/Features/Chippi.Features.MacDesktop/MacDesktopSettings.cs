@@ -28,7 +28,7 @@ public enum StackView { Grid, Fan, List }
 public sealed record DockStack(string Folder, StackSort Sort = StackSort.DateAdded, StackView View = StackView.Grid);
 
 /// <summary>What a hot corner runs.</summary>
-public enum CornerAction { None, MissionControl, ShowDesktop, Launchpad, Spotlight, ControlCenter, LockScreen, SleepDisplay }
+public enum CornerAction { None, MissionControl, ShowDesktop, Launchpad, Spotlight, ControlCenter, LockScreen, SleepDisplay, NotificationCenter }
 
 public enum Corner { TopLeft, TopRight, BottomLeft, BottomRight }
 
@@ -166,6 +166,15 @@ public sealed record MacDesktopSettings
     /// <summary>The dock's folders, in order. Null until the user changes them: Downloads then.</summary>
     public IReadOnlyList<DockStack>? Stacks { get; init; }
 
+    /// <summary>Notification Center's widgets, in order. Null until edited: the start list then.</summary>
+    public IReadOnlyList<string>? NcWidgets { get; init; }
+
+    /// <summary>The bar shows a count beside the clock while unread notifications wait; Windows is read every 5 s for it.</summary>
+    public bool NcUnreadCount { get; init; }
+
+    /// <summary>The Clock widget's time zone (a Windows zone id). Null: UTC.</summary>
+    public string? NcClockZone { get; init; }
+
     public const int MaxRecent = 3;
 
     public const int MinMagnified = 56, MaxMagnified = 96;
@@ -200,6 +209,8 @@ public sealed record MacDesktopSettings
         && (Pins ?? []).SequenceEqual(other.Pins ?? []) && (Pins is null) == (other.Pins is null)
         && (ControlTiles ?? []).SequenceEqual(other.ControlTiles ?? []) && (ControlTiles is null) == (other.ControlTiles is null)
         && (LaunchpadOrder ?? []).SequenceEqual(other.LaunchpadOrder ?? []) && (LaunchpadOrder is null) == (other.LaunchpadOrder is null)
+        && (NcWidgets ?? []).SequenceEqual(other.NcWidgets ?? []) && (NcWidgets is null) == (other.NcWidgets is null)
+        && NcUnreadCount == other.NcUnreadCount && NcClockZone == other.NcClockZone
         && LaunchpadTile == other.LaunchpadTile && Equals(LaunchpadShortcut, other.LaunchpadShortcut)
         && Equals(MissionShortcut, other.MissionShortcut) && Equals(ForceQuitShortcut, other.ForceQuitShortcut) && MissionDesktops == other.MissionDesktops && CornerDelay == other.CornerDelay
         && CornerCtrl == other.CornerCtrl

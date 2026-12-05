@@ -78,6 +78,20 @@ internal sealed class MacShell(ModuleContext context, IslandActivityHub? activit
     /// <summary>The saved menu bar items; null for the start set.</summary>
     public Func<IReadOnlyList<string>?> BarItems { get; set; } = () => null;
 
+    /// <summary>Windows' notifications for Notification Center: the real ones only in the real profile; a quiet stand-in otherwise.</summary>
+    public global::Chippi.Features.MacDesktop.NotificationCenter.INotificationSource Notifications { get; set; } = new global::Chippi.Features.MacDesktop.NotificationCenter.QuietNotifications();
+
+    /// <summary>What Chippi gives Notification Center's widgets.</summary>
+    public global::Chippi.Features.MacDesktop.NotificationCenter.NcSources NcSources { get; set; } = new();
+
+    /// <summary>Notification Center's saved widgets.</summary>
+    public Func<IReadOnlyList<string>?> NcWidgets { get; set; } = () => null;
+
+    public Action<IReadOnlyList<string>> SaveNcWidgets { get; set; } = _ => { };
+
+    /// <summary>Whether the bar shows the unread count beside the clock.</summary>
+    public Func<bool> NcUnreadCount { get; set; } = () => false;
+
     /// <summary>Whether a menu bar item can show on this PC now. The battery and the input languages are read once per call of this, not per item.</summary>
     public Func<string, bool> Availability()
     {

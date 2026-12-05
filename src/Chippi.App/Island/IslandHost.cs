@@ -434,6 +434,7 @@ public sealed class IslandHost : IDisposable
         mac.IslandMenu = () => _menu;
         _window.FeedControlCenter(mac.ControlCenter);
         mac.NowPlayingText = () => _media?.Current is { } track ? string.Join(" · ", new[] { track.Title, track.Artist }.Where(t => t.Length > 0)) + (track.Playing ? "" : " (paused)") : null;
+        mac.NotificationCenter.NowPlaying = mac.ControlCenter.NowPlaying; // the same Now Playing row, for its widget
         _window.SpotShowing += (open, page, monitor) => _shell.MacDesktop?.SetPage(open, page, monitor);
         mac.Changed += () => _dispatcher.BeginInvoke(ApplyBarIsland);
         ApplyBarIsland();

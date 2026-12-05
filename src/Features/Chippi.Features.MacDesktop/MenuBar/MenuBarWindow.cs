@@ -115,7 +115,10 @@ internal sealed class MenuBarWindow : Window
         _windowMenu.Pressed += () => Toggle(_windowMenu, _bar.WindowMenu);
 
         _clockText.FontFeatures(); // tabular figures
-        _clock = new BarItem(_clockText, "Notifications");
+        _unreadText.FontSize = 10;
+        _unreadText.FontWeight = FontWeights.SemiBold;
+        _unread.Child = _unreadText;
+        _clock = new BarItem(new StackPanel { Orientation = Orientation.Horizontal, Children = { _clockText, _unread } }, "Notifications");
         _clock.Pressed += () => _bar.Press(MenuBarController.Clock);
         _right.Children.Add(_clock);
         Order(windowBeforeLast: false);
@@ -534,6 +537,30 @@ internal sealed class MenuBarWindow : Window
         _ => BarItems.Find(id)?.Name ?? id,
     };
 
+    private readonly TextBlock _unreadText = Text("");
+    private readonly Border _unread = new()
+    {
+        Visibility = Visibility.Collapsed, Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(5, 0, 5, 0), MinWidth = 16, Height = 16,
+        CornerRadius = new CornerRadius(8), Background = new SolidColorBrush(Color.FromArgb(0x4D, 0xFF, 0xFF, 0xFF)), VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    /// <summary>Notification Center is open under this bar (the clock is lit), and the unread count beside the clock (none at 0).</summary>
+    public void SetNotifications(bool open, int unread)
+    {
+        _clock.SetOpen(open);
+        string count = unread <= 0 ? "" : unread > 99 ? "99+" : unread.ToString(System.Globalization.CultureInfo.CurrentCulture);
+        var visibility = count.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (_unreadText.Text == count && _unread.Visibility == visibility)
+            return;
+        _unreadText.Text = count;
+        _unread.Visibility = visibility;
+        AutomationProperties.SetName(_clock, count.Length == 0 ? "Notifications" : $"Notifications, {count} unread");
+        Arrange();
+    }
+
+    /// <summary>The clock is lit and the unread count (tests).</summary>
+    internal (bool Lit, string Count) NotificationsShown => (_clock.IsOpen, _unread.Visibility == Visibility.Visible ? _unreadText.Text : "");
+
     public void SetClock(string text)
     {
         if (_clockText.Text == text)
@@ -753,6 +780,8 @@ internal sealed class MenuBarWindow : Window
             Margin = new Thickness(-left, 0, -right, 0);
             Padding = new Thickness(1 + left, 0, 1 + right, 0);
         }
+
+        public bool IsOpen => _open;
 
         public void SetOpen(bool open)
         {
