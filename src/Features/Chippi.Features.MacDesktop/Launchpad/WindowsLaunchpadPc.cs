@@ -16,6 +16,18 @@ internal sealed class WindowsLaunchpadPc(MacShell shell, Func<DockController?> d
 
     public void Open(LaunchpadApp app)
     {
+        if (app.Command is { } key)
+        {
+            var command = shell.Context.Commands().FirstOrDefault(c => c.Key == key) ?? throw new InvalidOperationException($"nothing runs {key}");
+            _ = Run();
+            return;
+
+            async Task Run()
+            {
+                try { await command.Run(); }
+                catch (Exception ex) { Chippi.Core.Diagnostics.Log.Warn($"Launchpad: {key} failed", ex); }
+            }
+        }
         if (shell.Pc is not { } pc)
             throw new InvalidOperationException("Unavailable");
         pc.LaunchRegisteredApp(app.Key);

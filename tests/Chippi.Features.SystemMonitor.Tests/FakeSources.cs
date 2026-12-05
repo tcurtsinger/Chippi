@@ -40,7 +40,7 @@ internal sealed class FakeSources :
         return Memory();
     }
 
-    IReadOnlyList<GpuReading> IGpuSource.Read(bool load, bool sensors, bool processes)
+    IReadOnlyList<GpuReading> IGpuSource.Read(bool load, bool sensors, bool processes, bool processMemory)
     {
         Interlocked.Increment(ref _gpuReads);
         // As the real source: no temperature or fan without sensors, no process loads without processes.
