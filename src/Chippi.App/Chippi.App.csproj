@@ -68,6 +68,7 @@
     <ProjectReference Include="..\Features\Chippi.Features.MacDesktop\Chippi.Features.MacDesktop.csproj" />
     <ProjectReference Include="..\Features\Chippi.Features.Finder\Chippi.Features.Finder.csproj" />
     <ProjectReference Include="..\Features\Chippi.Features.ActivityMonitor\Chippi.Features.ActivityMonitor.csproj" />
+    <ProjectReference Include="..\Features\Chippi.Features.Clock\Chippi.Features.Clock.csproj" />
     <ProjectReference Include="..\Features\Chippi.Features.Notes\Chippi.Features.Notes.csproj" />
     <ProjectReference Include="..\Features\Chippi.Features.Calculator\Chippi.Features.Calculator.csproj" />
   </ItemGroup>

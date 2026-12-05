@@ -25,6 +25,9 @@ public static class BundledApps
     /// <summary>Calculator's feature and command (<c>CalculatorModule.Id</c>, <c>CalculatorModule.OpenCommand</c>).</summary>
     public const string CalculatorFeature = "calculator", CalculatorCommand = "calculator/open";
 
+    /// <summary>Clock's feature and command (<c>ClockModule.Id</c>, <c>ClockModule.OpenCommand</c>).</summary>
+    public const string ClockFeature = "clock", ClockCommand = "clock/open";
+
     public const string KeyPrefix = "chippi:";
 
     public static IReadOnlyList<BundledApp> All { get; } =
@@ -32,6 +35,7 @@ public static class BundledApps
         new("Activity Monitor", ActivityMonitorFeature, ActivityMonitorCommand),
         new("Notes", NotesFeature, NotesCommand),
         new("Calculator", CalculatorFeature, CalculatorCommand),
+        new("Clock", ClockFeature, ClockCommand),
     ];
 
     /// <summary>Launchpad's entries for the apps whose feature runs now.</summary>
@@ -45,6 +49,8 @@ public static class BundledApps
             return NotesIcon(pixels);
         if (app.Command == CalculatorCommand)
             return CalculatorIcon(pixels);
+        if (app.Command == ClockCommand)
+            return ClockIcon(pixels);
         if (app.Command != ActivityMonitorCommand)
             return null;
         double s = pixels;
@@ -127,6 +133,34 @@ public static class BundledApps
                 dc.DrawLine(line, new Point(page.Left + page.Width * 0.14, y), new Point(page.Right - page.Width * 0.14, y));
             }
             dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0xE8, 0xA8, 0x1C)), null, new Rect(page.Left, page.Top, page.Width, page.Height * 0.1));
+        }
+        var bitmap = new RenderTargetBitmap(pixels, pixels, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    // Clock: a white face with black hands and an orange hub on a black tile, as the window's World clock.
+    private static BitmapSource ClockIcon(int pixels)
+    {
+        double s = pixels;
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            var tile = new RectangleGeometry(new Rect(s * 0.06, s * 0.06, s * 0.88, s * 0.88), s * 0.2, s * 0.2);
+            dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x18)), null, tile);
+            var center = new Point(s / 2, s / 2);
+            dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(0xF4, 0xF4, 0xF6)), null, center, s * 0.34, s * 0.34);
+            var tick = new Pen(new SolidColorBrush(Color.FromRgb(0x1A, 0x1A, 0x1E)), Math.Max(1, s * 0.02));
+            for (int i = 0; i < 12; i++)
+            {
+                double a = i * Math.PI / 6;
+                dc.DrawLine(tick, new Point(center.X + Math.Sin(a) * s * 0.27, center.Y - Math.Cos(a) * s * 0.27), new Point(center.X + Math.Sin(a) * s * 0.31, center.Y - Math.Cos(a) * s * 0.31));
+            }
+            var hand = new Pen(new SolidColorBrush(Color.FromRgb(0x1A, 0x1A, 0x1E)), Math.Max(1.5, s * 0.035)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+            dc.DrawLine(hand, center, new Point(center.X + s * 0.12, center.Y - s * 0.08));
+            dc.DrawLine(new Pen(hand.Brush, Math.Max(1, s * 0.022)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, center, new Point(center.X - s * 0.04, center.Y - s * 0.25));
+            dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(0xFF, 0x9F, 0x0A)), null, center, s * 0.03, s * 0.03);
         }
         var bitmap = new RenderTargetBitmap(pixels, pixels, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(visual);
