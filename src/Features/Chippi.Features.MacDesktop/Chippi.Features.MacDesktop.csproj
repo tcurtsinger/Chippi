@@ -9,6 +9,7 @@
     <ProjectReference Include="../../Chippi.Core/Chippi.Core.csproj" />
     <ProjectReference Include="../../Chippi.UI/Chippi.UI.csproj" />
     <ProjectReference Include="../Chippi.Features.AppSwitcher/Chippi.Features.AppSwitcher.csproj" />
+    <ProjectReference Include="../Chippi.Features.AgentUsage/Chippi.Features.AgentUsage.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Chippi.Features.MacDesktop.Tests" />

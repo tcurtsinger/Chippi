@@ -14,6 +14,7 @@ using Chippi.Features.MacDesktop.MissionControl;
 using Chippi.Features.MacDesktop.Shell;
 using Chippi.UI.Controls;
 using Microsoft.Extensions.Logging;
+using Chippi.Features.MacDesktop.Assistant;
 
 namespace Chippi.Features.MacDesktop;
 
@@ -272,6 +273,10 @@ public sealed class MacDesktopModule : IFeatureModule
         StartLaunchpad(context);
         StartMission(context);
         StartForceQuit(context);
+        _assistant = new ShellAssistant(this, context, realProfile: _canTakeTaskbar());
+        _shell.Ask = () => { if (Settings.IsMac) _assistant?.Ask(); };
+        _shell.AskKeys = () => _assistant?.Held?.ToString();
+        _assistant.Playing = () => NowPlayingText();
         context.Ui.AddCommands(() =>
         [
             .. (Settings.IsMac ? new[] { new ChippiCommand(MissionCommand, "Mission Control", nameof(LucideIcons.LayoutPanelLeft), () =>
@@ -284,6 +289,11 @@ public sealed class MacDesktopModule : IFeatureModule
                 ToggleForceQuit();
                 return Task.CompletedTask;
             }) { Words = "end kill frozen hung not responding app", Detail = "macOS shell" } } : []),
+            .. (Settings.IsMac ? new[] { new ChippiCommand(ShellAssistant.Command, "Ask Chippi", nameof(LucideIcons.Mic), () =>
+            {
+                _assistant?.Ask();
+                return Task.CompletedTask;
+            }) { Words = "assistant claude question talk voice ai", Detail = "macOS shell" } } : []),
             .. (Settings.IsMac ? new[] { new ChippiCommand(LaunchpadCommand, "Launchpad", nameof(LucideIcons.LayoutGrid), () =>
             {
                 ToggleLaunchpad();
@@ -454,6 +464,9 @@ public sealed class MacDesktopModule : IFeatureModule
         _launchpadKey?.Sync();
         _missionKey?.Sync();
         _forceQuitKey?.Sync();
+        _assistant?.Sync();
+        if (!Settings.IsMac)
+            _assistant?.Model.Close();
         _corners?.Apply(Settings);
     }
 
@@ -627,6 +640,28 @@ public sealed class MacDesktopModule : IFeatureModule
     /// <summary>Settings › Shortcuts with Mission Control's row open.</summary>
     public void EditMissionShortcut() => _context?.EditShortcut("Mission Control");
 
+    // ----- Assistant -----
+
+    private ShellAssistant? _assistant;
+
+    /// <summary>What's playing for the Assistant's readout ("Night Drive · Kavinsky"), set by the app; null for nothing.</summary>
+    public Func<string?> NowPlayingText { get; set; } = () => null;
+
+    /// <summary>The Assistant (Settings' rows, the app's readout sources, tests); null while the module is stopped.</summary>
+    internal ShellAssistant? AssistantHost => _assistant;
+
+    /// <summary>Why the Assistant's shortcut isn't active, or null.</summary>
+    public string? AssistantShortcutError => _assistant?.ShortcutError;
+
+    /// <summary>Settings › Shortcuts with the Assistant's row open.</summary>
+    public void EditAssistantShortcut() => _context?.EditShortcut("Assistant");
+
+    /// <summary>Windows' voices for Settings' Voice row (the real ones only in the real profile).</summary>
+    public IReadOnlyList<string> AssistantVoices() => _assistant?.Voices ?? [];
+
+    /// <summary>The languages Windows' dictation offers, for Voice in (only in the real profile; none in tests and dev profiles).</summary>
+    public IReadOnlyList<(string? Tag, string Name)> AssistantLanguages() => _assistant?.Languages ?? [];
+
     /// <summary>What a hot corner runs, on the UI thread.</summary>
     internal void RunCorner(CornerAction action, nint monitor)
     {
@@ -688,6 +723,8 @@ public sealed class MacDesktopModule : IFeatureModule
         _missionKey = null;
         _forceQuitKey?.Dispose();
         _forceQuitKey = null;
+        _assistant?.Dispose();
+        _assistant = null;
         _forceQuitWindow?.Close();
         _forceQuitWindow = null;
         _forceQuit = null;

@@ -59,6 +59,12 @@ public sealed class MacDesktopRows : UserControl
     private readonly Border[] _cornerMarks = [.. Enum.GetValues<Corner>().Select(_ => new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(2) })];
     private readonly ComboBox _cornerDelay = SettingsLayout.Combo([.. CornerDelays.Select(d => $"{d} ms")]);
     private readonly FrameworkElement _missionRows;
+    private readonly ShortcutSetting _assistantKeys;
+    private readonly ComboBox _assistantLanguage, _assistantSpeak = SettingsLayout.Combo(["When asked by voice", "Never"]), _assistantVoice;
+    private readonly ToggleButton _assistantActions = Switch("Actions");
+    private readonly FrameworkElement _assistantRows;
+    private readonly IReadOnlyList<(string? Tag, string Name)> _languages;
+    private readonly IReadOnlyList<string> _voices;
     private IReadOnlyList<Chippi.UI.Displays.DisplayInfo> _cornerDisplays = [];
     private string _itemsKey = "", _tilesKey = "";
     private bool _updating, _shownAsOn;
@@ -198,6 +204,34 @@ public sealed class MacDesktopRows : UserControl
             var picked = corner;
             _corners[(int)corner].SelectionChanged += (_, _) => SaveCorner(picked, (CornerAction)Math.Max(0, _corners[(int)picked].SelectedIndex));
         }
+        _assistantKeys = new ShortcutSetting("Assistant", module.EditAssistantShortcut);
+        _languages = [(null, "Windows default"), .. module.AssistantLanguages()];
+        _voices = module.AssistantVoices();
+        _assistantLanguage = SettingsLayout.Combo([.. _languages.Select(l => l.Name)]);
+        _assistantVoice = SettingsLayout.Combo(["Windows default", .. _voices]);
+        AutomationProperties.SetName(_assistantLanguage, "Voice in");
+        AutomationProperties.SetName(_assistantSpeak, "Speak answers");
+        AutomationProperties.SetName(_assistantVoice, "Voice");
+        var thinks = new TextBlock { Text = "Claude", VerticalAlignment = VerticalAlignment.Center };
+        thinks.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        _assistantRows = new StackPanel
+        {
+            Children =
+            {
+                SettingsLayout.Section("Assistant"),
+                SettingsLayout.Card(
+                    SettingsLayout.Row("Shortcut", _assistantKeys),
+                    SettingsLayout.Row("Thinks with", thinks),
+                    SettingsLayout.Row("Voice in", _assistantLanguage),
+                    SettingsLayout.Row("Speak answers", _assistantSpeak),
+                    SettingsLayout.Row("Voice", _assistantVoice),
+                    SettingsLayout.Row("Actions", _assistantActions)),
+            },
+        };
+        _assistantLanguage.SelectionChanged += (_, _) => Save(s => s with { AssistantLanguage = _languages[Math.Max(0, _assistantLanguage.SelectedIndex)].Tag });
+        _assistantSpeak.SelectionChanged += (_, _) => Save(s => s with { AssistantSpeaks = _assistantSpeak.SelectedIndex != 1 });
+        _assistantVoice.SelectionChanged += (_, _) => Save(s => s with { AssistantVoice = _assistantVoice.SelectedIndex <= 0 ? null : _voices[_assistantVoice.SelectedIndex - 1] });
+        Hook(_assistantActions, on => s => s with { AssistantActions = on });
         var content = new StackPanel
         {
             Children =
@@ -210,6 +244,7 @@ public sealed class MacDesktopRows : UserControl
                 _dockRows,
                 _launchpadRows,
                 _missionRows,
+                _assistantRows,
             },
         };
         if (_spotlightRows is not null)
@@ -731,6 +766,13 @@ public sealed class MacDesktopRows : UserControl
     private void RefreshCorners(MacDesktopSettings s)
     {
         _missionKeys.Show(s.MissionShortcut, _module.MissionShortcutError);
+        _assistantKeys.Show(s.AssistantShortcut, _module.AssistantShortcutError);
+        _assistantLanguage.SelectedIndex = Math.Max(0, _languages.ToList().FindIndex(l => l.Tag == s.AssistantLanguage));
+        _assistantSpeak.SelectedIndex = s.AssistantSpeaks ? 0 : 1;
+        _assistantVoice.SelectedIndex = s.AssistantVoice is { } voice && _voices.ToList().IndexOf(voice) is >= 0 and var at ? at + 1 : 0;
+        _assistantVoice.IsEnabled = s.AssistantSpeaks;
+        Set(_assistantActions, s.AssistantActions);
+        Dim(_assistantRows, s.IsMac);
         _forceQuitKeys.Show(s.ForceQuitShortcut, _module.ForceQuitShortcutError);
         Set(_desktops, s.MissionDesktops);
         Set(_cornerCtrl, s.CornerCtrl);
