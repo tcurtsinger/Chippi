@@ -48,6 +48,24 @@ public sealed class SpotlightTests
     });
 
     [Fact]
+    public void A_reopen_places_its_glass_at_the_new_height_not_the_last_open_s() => WpfTestThread.Run(() =>
+    {
+        // Quinn, #403: a plain measure of the hidden view kept the last open's height, and the glass took it.
+        using var rig = new Rig();
+        rig.Type("vis");
+        double tall = rig.View.ActualHeight;
+        rig.View.Close();
+        // The preview column's fixed height would hold the reopen as tall: off, one row is short.
+        Assert.True(rig.Module.SetSpotlightPreview(false));
+        rig.View.Open("zzqx");
+        SpotlightWindow.MeasureFresh(rig.View);
+        double fresh = rig.View.DesiredSize.Height;
+        Assert.True(fresh < tall, $"fixture: the reopen ({fresh}) should be shorter than the last open ({tall})");
+        var first = SpotlightWindow.OpeningFrame(new Rect(0, 0, 2880, 1620), 1.5, rig.View);
+        Assert.Equal(fresh * 1.5, first.Height, 3);
+    });
+
+    [Fact]
     public void Typing_groups_the_results_under_a_top_hit_and_their_kinds_with_the_web_last() => WpfTestThread.Run(() =>
     {
         using var rig = new Rig();

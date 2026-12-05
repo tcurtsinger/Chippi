@@ -116,7 +116,8 @@ internal sealed class SpotlightWindow : Window
         // hidden and shown with the window (the last open's fade held the view at 1, so a reopen showed it whole for a frame).
         StartPop(View, Motion.IsReduced);
         new WindowInteropHelper(this).EnsureHandle();
-        _glass?.Place(_hwnd, FrameRect(), SpotlightView.Radius * _scale, show: false);
+        // The glass takes the height just measured: the view's laid-out height is still the last open's until the window lays it out.
+        _glass?.Place(_hwnd, OpeningFrame(_monitor, _scale, View), SpotlightView.Radius * _scale, show: false);
         Show();
         _glass?.Reveal();
         if (_hwnd != 0 && ForegroundRight.Take(_hwnd))
@@ -141,19 +142,33 @@ internal sealed class SpotlightWindow : Window
         Height = height;
         _canvas.Width = width;
         _canvas.Height = height;
-        View.Measure(new Size(View.FrameWidth, double.PositiveInfinity));
+        MeasureFresh(View);
         Canvas.SetLeft(View, (width - View.FrameWidth) / 2);
         Canvas.SetTop(View, Room);
     }
 
     /// <summary>The frame's rectangle in physical pixels.</summary>
-    private Rect FrameRect()
+    private Rect FrameRect() => Frame(_monitor, _scale, View.FrameWidth, View.ActualHeight > 0 ? View.ActualHeight : View.DesiredSize.Height);
+
+    /// <summary>
+    /// Lays out the view's new results while the window is hidden. A changed row marks only itself until a layout pass, so a plain measure of
+    /// the view keeps the last open's height (Quinn, #403); the pass brings its size and laid-out height up to date before the glass is placed.
+    /// </summary>
+    internal static void MeasureFresh(SpotlightView view)
+    {
+        view.Measure(new Size(view.FrameWidth, double.PositiveInfinity));
+        view.UpdateLayout();
+    }
+
+    /// <summary>The frame's rectangle as it opens, from the height just measured (tests: never the last open's laid-out height).</summary>
+    internal static Rect OpeningFrame(Rect monitor, double scale, SpotlightView view) => Frame(monitor, scale, view.FrameWidth, view.DesiredSize.Height);
+
+    private static Rect Frame(Rect monitor, double scale, double frameWidth, double height)
     {
         double width = SpotlightView.AppsWidth + 2 * Room;
-        double left = _monitor.Left + (_monitor.Width - width * _scale) / 2 + (width - View.FrameWidth) / 2 * _scale;
-        double top = _monitor.Top + FromTop * _scale;
-        double height = View.ActualHeight > 0 ? View.ActualHeight : View.DesiredSize.Height;
-        return new Rect(left, top, View.FrameWidth * _scale, height * _scale);
+        double left = monitor.Left + (monitor.Width - width * scale) / 2 + (width - frameWidth) / 2 * scale;
+        double top = monitor.Top + FromTop * scale;
+        return new Rect(left, top, frameWidth * scale, height * scale);
     }
 
     private void PlaceGlass()
@@ -161,7 +176,8 @@ internal sealed class SpotlightWindow : Window
         if (!IsOpen)
             return;
         Canvas.SetLeft(View, (SpotlightView.AppsWidth + 2 * Room - View.FrameWidth) / 2);
-        _glass?.Place(_hwnd, FrameRect(), SpotlightView.Radius * _scale);
+        // Never shows the glass: a layout during Show would reveal it before the window; Open reveals it with the window.
+        _glass?.Place(_hwnd, FrameRect(), SpotlightView.Radius * _scale, show: false);
     }
 
     /// <summary>The pop's first frame, before the window shows: the last fade taken off, clear and at 97% (whole with reduced motion).</summary>
@@ -182,6 +198,7 @@ internal sealed class SpotlightWindow : Window
     private void Pop()
     {
         PlaceGlass();
+        _glass?.Reveal(); // the window shows now; nothing when Open revealed it already
         if (Motion.IsReduced || View.RenderTransform is not ScaleTransform scale)
             return;
         var duration = TimeSpan.FromMilliseconds(PopMs);
