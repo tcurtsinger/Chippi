@@ -65,6 +65,20 @@ internal sealed class MenuBarController : IDisposable
         _wallpaperPoll = new DispatcherTimer(TimeSpan.FromSeconds(60), DispatcherPriority.Background, (_, _) => _ = ReadInkAsync(onlyChanged: true), _dispatcher);
         if (shell.Activities is { } hub)
             hub.Changed += OnActivities;
+        MakeNotificationCenter = DefaultNotificationCenter;
+        FeedNotificationWidgets();
+    }
+
+    /// <summary>The widgets' readings the bar already takes: the battery, the processors' load; memory and the system drive read on demand; agents from the island's activities.</summary>
+    private void FeedNotificationWidgets()
+    {
+        var sources = Shell.NcSources;
+        if (sources.Battery is null && StatusReadings.HasBattery())
+            sources.Battery = () => _status.Battery is { } percent ? new NotificationCenter.NcBatteryReading(percent, _status.Charging) : null;
+        if (sources.System is null)
+            sources.System = () => new NotificationCenter.NcSystemReading(_status.Cpu is { } cpu ? cpu / 100.0 : 0, NotificationCenter.NcReadings.Memory(), NotificationCenter.NcReadings.SystemDrive());
+        if (Shell.Activities is { } hub)
+            sources.Agents ??= () => [.. hub.Activities.Where(a => a.Kind == IslandActivityKind.Agent).Select(a => new NotificationCenter.NcAgentRow(a.Title, a.NeedsAttention))];
     }
 
     public void Start()
@@ -496,6 +510,9 @@ internal sealed class MenuBarController : IDisposable
     {
         RefreshItems();
         ApplyIsland();
+        SyncNotificationPolling();
+        if (_nc is { IsOpen: false } nc)
+            nc.View.RefreshWidgets(Shell.NcWidgets());
     }
 
     private void RefreshItems()
@@ -503,7 +520,7 @@ internal sealed class MenuBarController : IDisposable
         if (_disposed)
             return;
         var shown = BarItems.Shown(Shell.BarItems(), Shell.Availability());
-        _status.WantsCpu = shown.Contains(BarItems.System);
+        _status.WantsCpu = shown.Contains(BarItems.System) || _nc is { IsOpen: true };
         if (shown.SequenceEqual(_items))
             return;
         _items = shown;
@@ -521,10 +538,11 @@ internal sealed class MenuBarController : IDisposable
         Shell.Pressed.Set(monitor, Environment.TickCount64); // a page this press opens goes to the spot on this display
         if (id != BarItems.Controls)
             _cc?.Hide(giveBack: false);
+        if (id != Clock)
+            _nc?.Hide(giveBack: false);
         if (id == Clock)
         {
-            // Windows' own notifications, where Windows opens them.
-            _ = Shell.PressAsync("Win+N");
+            ToggleNotificationCenter(monitor);
             return;
         }
         var press = BarItems.Press(id);
@@ -592,6 +610,122 @@ internal sealed class MenuBarController : IDisposable
         if (_page.Open && _page.Monitor == on)
             Shell.ClosePage(_page.Page);
         _ = OpenControlCenterAsync(on);
+    }
+
+    // ----- Notification Center -----
+
+    private NotificationCenter.INcSurface? _nc;
+    private NotificationCenter.NcModel? _ncModel;
+    private DispatcherTimer? _ncPoll;
+    private bool _ncPolling;
+
+    /// <summary>Makes Notification Center's window; tests stand one in that shows nothing.</summary>
+    internal Func<NotificationCenter.NcModel, Func<Point, bool>, NotificationCenter.INcSurface> MakeNotificationCenter { get; set; }
+
+    /// <summary>Notification Center's notifications (tests); null until first used.</summary>
+    internal NotificationCenter.NcModel? NotificationModel => _ncModel;
+
+    internal NotificationCenter.INcSurface? NotificationSurface => _nc;
+
+    /// <summary>How often Windows is read now; null when it isn't (tests).</summary>
+    internal TimeSpan? NotificationPoll => _ncPoll is { IsEnabled: true } poll ? poll.Interval : null;
+
+    private NotificationCenter.INcSurface DefaultNotificationCenter(NotificationCenter.NcModel model, Func<Point, bool> keeps) =>
+        new NotificationCenter.NotificationCenterWindow(model, Shell.NcSources, Shell.NcWidgets(), Shell.SaveNcWidgets, keeps,
+            app => Open(@"shell:AppsFolder\" + app), () => Open("ms-settings:privacy-notifications"));
+
+    /// <summary>A hot corner's Notification Center: on that display's bar, as its clock opens it.</summary>
+    public void ToggleNotificationCenterOn(nint monitor) => ToggleNotificationCenter(monitor);
+
+    /// <summary>The clock: Notification Center opens under this bar's right end; a second press closes it and gives the keyboard back.</summary>
+    private void ToggleNotificationCenter(nint monitor)
+    {
+        nint on = monitor == 0 ? DisplayCatalog.Main : monitor;
+        var nc = Notifications();
+        if (nc.IsOpen)
+        {
+            bool here = nc.Monitor == on;
+            nc.Hide(giveBack: here);
+            if (here)
+                return;
+        }
+        _cc?.Hide(giveBack: false);
+        if (_page.Open && _page.Monitor == on)
+            Shell.ClosePage(_page.Page);
+        _status.WantsCpu = true; // the System widget's load, while the panel shows
+        nc.Open(on);
+        if (nc.IsOpen)
+        {
+            ShowNotifications();
+            SyncNotificationPolling();
+            _ = PollNotificationsAsync(); // what came since the last read, behind the open panel
+        }
+    }
+
+    private NotificationCenter.INcSurface Notifications()
+    {
+        if (_nc is null)
+        {
+            _ncModel ??= new NotificationCenter.NcModel(Shell.Notifications);
+            _ncModel.Changed += ShowNotifications;
+            _nc = MakeNotificationCenter(_ncModel, KeepsPanel);
+            _nc.Shut += () =>
+            {
+                _items = [];
+                RefreshItems(); // the processors' load only for the bar's System item again
+                ShowNotifications();
+                SyncNotificationPolling();
+            };
+        }
+        return _nc;
+    }
+
+    /// <summary>The clock lit on the bar it's open under, and the unread count on every bar when the setting is on.</summary>
+    private void ShowNotifications()
+    {
+        if (_disposed)
+            return;
+        int unread = Shell.NcUnreadCount() ? _ncModel?.Unread ?? 0 : 0;
+        bool open = _nc is { IsOpen: true };
+        nint monitor = _nc?.Monitor ?? 0;
+        ForEach(b => b.SetNotifications(open && b.Monitor == monitor, unread));
+    }
+
+    /// <summary>Reads Windows every 1.5 s while the panel is open, every 5 s while it's closed and the unread count is on, else never.</summary>
+    internal void SyncNotificationPolling()
+    {
+        if (_disposed)
+            return;
+        var every = NotificationCenter.NcRules.Poll(_nc is { IsOpen: true }, Shell.NcUnreadCount());
+        if (every is not { } interval)
+        {
+            _ncPoll?.Stop();
+            ShowNotifications();
+            return;
+        }
+        _ncModel ??= new NotificationCenter.NcModel(Shell.Notifications);
+        if (_ncPoll is null)
+        {
+            _ncPoll = new DispatcherTimer(interval, DispatcherPriority.Background, (_, _) => _ = PollNotificationsAsync(), _dispatcher);
+            _ncModel.Changed -= ShowNotifications;
+            _ncModel.Changed += ShowNotifications;
+        }
+        _ncPoll.Interval = interval;
+        _ncPoll.Start();
+    }
+
+    private async Task PollNotificationsAsync()
+    {
+        if (_ncPolling || _ncModel is not { } model || _disposed)
+            return;
+        _ncPolling = true;
+        try
+        {
+            await model.RefreshAsync();
+            if (_nc is { IsOpen: true })
+                model.MarkSeen();
+        }
+        finally { _ncPolling = false; }
     }
 
     /// <summary>Builds Control Center and fills it once, offscreen: what its first press would otherwise wait on.</summary>
@@ -774,6 +908,8 @@ internal sealed class MenuBarController : IDisposable
     {
         string text = ClockText(DateTime.Now);
         ForEach(b => b.SetClock(text));
+        if (_nc is { IsOpen: true } nc)
+            nc.View.Tick(); // the widgets' time and readings, while the panel shows
         // A feature installed or removed, a battery or a second input language that came or went: the items follow.
         RefreshItems();
         // Each second, too: an app can leave fullscreen with the same window still in front, and Windows' notice of it to
@@ -816,6 +952,9 @@ internal sealed class MenuBarController : IDisposable
         _disposed = true;
         _cc?.Close();
         _cc = null;
+        _ncPoll?.Stop();
+        _nc?.Close();
+        _nc = null;
         _clock.Stop();
         _wallpaperPoll.Stop();
         _status.Dispose();

@@ -92,6 +92,7 @@ internal sealed class DockBackdrop : IDisposable
             return;
         _bounds = rect;
         _corner = corner;
+        _pieces = "";
         // The rounded shape first, so the backdrop never shows a square frame.
         if (resized)
         {
@@ -100,6 +101,47 @@ internal sealed class DockBackdrop : IDisposable
         }
         bool visible = _shown || show;
         Native.SetWindowPos(_source.Handle, dock, rect.Left, rect.Top, rect.Width, rect.Height,
+            Native.SwpNoActivate | Native.SwpNoOwnerZOrder | (visible ? Native.SwpShowWindow : 0));
+        _shown = visible;
+    }
+
+    private string _pieces = "";
+
+    /// <summary>
+    /// Puts the backdrop on <paramref name="bounds"/> (physical pixels) shaped as the union of <paramref name="pieces"/>, rounded rectangles
+    /// relative to <paramref name="bounds"/> (Notification Center's separate cards on one glass). The shape is set before the window moves or
+    /// shows, as with <see cref="Place"/>; nothing changes when the shape and place are the same.
+    /// </summary>
+    public void PlacePieces(nint above, System.Windows.Rect bounds, IReadOnlyList<System.Windows.Rect> pieces, double corner, bool show = true)
+    {
+        var shapes = pieces.Where(p => p.Width >= 2 && p.Height >= 2).ToList();
+        if (bounds.IsEmpty || bounds.Width < 2 || bounds.Height < 2 || shapes.Count == 0)
+        {
+            Hide();
+            return;
+        }
+        var rect = new Native.Rect((int)Math.Round(bounds.Left), (int)Math.Round(bounds.Top), (int)Math.Round(bounds.Right), (int)Math.Round(bounds.Bottom));
+        int d = (int)Math.Round(corner * 2);
+        string key = string.Join(";", shapes.Select(p => $"{Math.Round(p.Left)},{Math.Round(p.Top)},{Math.Round(p.Right)},{Math.Round(p.Bottom)}")) + $"|{d}";
+        bool reshaped = key != _pieces || rect.Width != _bounds.Width || rect.Height != _bounds.Height;
+        if (_shown && !reshaped && rect.Left == _bounds.Left && rect.Top == _bounds.Top)
+            return;
+        _bounds = rect;
+        _corner = -1; // a later Place reshapes
+        if (reshaped)
+        {
+            _pieces = key;
+            nint region = CreateRectRgn(0, 0, 0, 0);
+            foreach (var p in shapes)
+            {
+                nint piece = CreateRoundRectRgn((int)Math.Round(p.Left), (int)Math.Round(p.Top), (int)Math.Round(p.Right) + 1, (int)Math.Round(p.Bottom) + 1, d, d);
+                _ = CombineRgn(region, region, piece, 2); // RGN_OR
+                _ = DeleteObject(piece);
+            }
+            _ = SetWindowRgn(_source.Handle, region, _shown); // the window owns the region now
+        }
+        bool visible = _shown || show;
+        Native.SetWindowPos(_source.Handle, above, rect.Left, rect.Top, rect.Width, rect.Height,
             Native.SwpNoActivate | Native.SwpNoOwnerZOrder | (visible ? Native.SwpShowWindow : 0));
         _shown = visible;
     }
@@ -166,6 +208,9 @@ internal sealed class DockBackdrop : IDisposable
     private static extern bool SetWindowCompositionAttribute(nint window, ref CompositionAttributeData data);
 
     [DllImport("user32.dll")] private static extern int SetWindowRgn(nint window, nint region, [MarshalAs(UnmanagedType.Bool)] bool redraw);
+    [DllImport("gdi32.dll")] private static extern nint CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32.dll")] private static extern int CombineRgn(nint destination, nint first, nint second, int mode);
+    [DllImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DeleteObject(nint handle);
     [DllImport("gdi32.dll")] private static extern nint CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
 }
