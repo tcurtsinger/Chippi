@@ -262,16 +262,19 @@ internal sealed class ScratchpadTabs : Grid
         return best;
     }
 
+    /// <summary>The modifiers held now; tests pass their own, since the real keyboard is shared with whoever is at the PC.</summary>
+    internal Func<ModifierKeys> Modifiers { get; set; } = () => Keyboard.Modifiers;
+
     private void OnTabKey(object sender, KeyEventArgs e)
     {
         if (_rename is not null) return;
-        if ((e.Key == Key.Apps || (e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift)) &&
+        if ((e.Key == Key.Apps || (e.Key == Key.F10 && Modifiers() == ModifierKeys.Shift)) &&
             _tabs.SelectedItem is ListBoxItem tab)
         {
             ContextRequested?.Invoke(tab, _selectedId);
             e.Handled = true;
         }
-        if (Keyboard.Modifiers != ModifierKeys.None || _notes.Length == 0) return;
+        if (Modifiers() != ModifierKeys.None || _notes.Length == 0) return;
         int index = Array.FindIndex(_notes, n => n.Id == _selectedId);
         switch (e.Key)
         {
