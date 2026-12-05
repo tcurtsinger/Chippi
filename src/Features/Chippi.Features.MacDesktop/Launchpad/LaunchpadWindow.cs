@@ -96,9 +96,18 @@ internal sealed class LaunchpadWindow : Window
         StartFade(View, Motion.IsReduced, _glass is not null);
         new WindowInteropHelper(this).EnsureHandle();
         _glass?.Place(_hwnd, area.Monitor, 0, show: false);
+        // As Spotlight does: the first drawn frame stays invisible (a cold one is slow, and the grid sat over the desktop until the glass came,
+        // Lux's cold opens, #403), the grid shows on the next, and the glass a frame after it.
+        Opacity = _glass is null ? 1 : 0;
         Show();
         if (_glass is not null)
-            _drawn.Run(() => { if (IsOpen) _glass?.Reveal(); });
+            _drawn.Run(() =>
+            {
+                if (!IsOpen)
+                    return;
+                Opacity = 1;
+                _drawn.Run(() => { if (IsOpen) _glass?.Reveal(); });
+            });
         if (_hwnd != 0 && ForegroundRight.Take(_hwnd))
             Activate();
         View.Field.Focus();
