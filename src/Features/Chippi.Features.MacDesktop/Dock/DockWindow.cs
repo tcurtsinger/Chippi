@@ -285,7 +285,7 @@ internal sealed class DockWindow : Window
         {
             tile.Dot.Fill = dot;
             tile.SetLine(_shelf.BorderBrush);
-            if (tile.App is { } app && tile.Key != DockFinder.Key)
+            if (tile.App is { } app && !DockFinder.IsBundled(tile.Key))
                 tile.UseIcon(Controller.IconOf(app));
             if (tile.Stack is not null)
                 tile.RefreshStack();
@@ -430,6 +430,8 @@ internal sealed class DockWindow : Window
             wanted.Add((DockFinder.Key, () => DockTile.Finder(this, finder), tile => tile.Update(finder)));
         if (Controller.Settings.LaunchpadTile)
             wanted.Add((DockTile.LaunchpadKey, () => DockTile.Launchpad(this), _ => { }));
+        if (Controller.Notes is { } notes)
+            wanted.Add((DockNotes.Key, () => DockTile.Notes(this, notes), tile => tile.Update(notes)));
         foreach (var app in apps)
             wanted.Add((app.Key, () => DockTile.ForApp(this, app), tile => tile.Update(app)));
         if (Controller.Recent.Count > 0)
@@ -953,8 +955,8 @@ internal sealed class DockWindow : Window
         var at = e.GetPosition(_root);
         if (!_dragging && (at - _pressAt).Length < 4)
             return;
-        if (tile.App is null || tile.Key == DockFinder.Key || DockApps.IsRecent(tile.App))
-            return; // Start, Finder, recent apps, stacks and the Recycle Bin stay put
+        if (tile.App is null || DockFinder.IsBundled(tile.Key) || DockApps.IsRecent(tile.App))
+            return; // Start, Finder, Notes, recent apps, stacks and the Recycle Bin stay put
         if (!_dragging)
         {
             // The icons settle at rest for the drag, so the gaps it opens are one slot wide. The pressed icon has just
@@ -1002,7 +1004,7 @@ internal sealed class DockWindow : Window
     }
 
     /// <summary>The apps' tiles in the row's order: every tile between Start and the divider.</summary>
-    private List<DockTile> AppTiles() => _tiles.Where(t => t.App is { } app && t.Key != DockFinder.Key && !DockApps.IsRecent(app)).ToList();
+    private List<DockTile> AppTiles() => _tiles.Where(t => t.App is { } app && !DockFinder.IsBundled(t.Key) && !DockApps.IsRecent(app)).ToList();
 
     /// <summary>The middle of the tile's own place in the row, along the shelf: where it rests, not where a drag has shifted it.</summary>
     private double RestCenter(DockTile tile)

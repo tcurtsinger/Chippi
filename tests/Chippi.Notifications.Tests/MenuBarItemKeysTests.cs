@@ -29,6 +29,11 @@ public sealed class MenuBarItemKeysTests
     {
         Assert.Equal(Chippi.Features.ActivityMonitor.ActivityMonitorModule.Id, Chippi.Features.MacDesktop.Launchpad.BundledApps.ActivityMonitorFeature);
         Assert.Equal(Chippi.Features.ActivityMonitor.ActivityMonitorModule.OpenCommand, Chippi.Features.MacDesktop.Launchpad.BundledApps.ActivityMonitorCommand);
+        Assert.Equal(Chippi.Features.Notes.NotesModule.Id, Chippi.Features.MacDesktop.Launchpad.BundledApps.NotesFeature);
+        Assert.Equal(Chippi.Features.Notes.NotesModule.OpenCommand, Chippi.Features.MacDesktop.Launchpad.BundledApps.NotesCommand);
+        Assert.Equal(Chippi.Features.Notes.NotesModule.Id, Chippi.Features.MacDesktop.Dock.DockNotes.Feature);
+        Assert.Equal(Chippi.Features.Notes.NotesModule.OpenCommand, Chippi.Features.MacDesktop.Dock.DockNotes.Open);
+        Assert.Equal(Chippi.Features.Notes.NotesModule.AppId, Chippi.Features.MacDesktop.Dock.DockNotes.AppId);
     }
 
     [Fact]
