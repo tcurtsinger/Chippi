@@ -200,7 +200,7 @@ public sealed class ClockModule : IFeatureModule
             _due.Interval = wait < TimeSpan.FromMilliseconds(20) ? TimeSpan.FromMilliseconds(20) : wait > TimeSpan.FromHours(1) ? TimeSpan.FromHours(1) : wait;
             _due.Start();
         }
-        bool running = engine.Soonest is not null || engine.StopwatchRunning;
+        bool running = engine.Soonest is not null || engine.StopwatchRunning || engine.State.Pomodoro.Running;
         if (running && !_second.IsEnabled)
             _second.Start();
         else if (!running)
@@ -208,12 +208,18 @@ public sealed class ClockModule : IFeatureModule
         Running();
     }
 
-    /// <summary>The notch at rest: the time left on the timer that ends first, else the running stopwatch.</summary>
+    /// <summary>The notch at rest: the time left on the timer (or Pomodoro phase) that ends first, else the running stopwatch.</summary>
     private void Running()
     {
         if (_context is not { } context || _engine is not { } engine)
             return;
-        if (engine.Soonest is { } timer)
+        if (engine.State.Pomodoro is { EndsAt: { } phaseEnd } pomodoro && (engine.Soonest?.EndsAt is not { } timerEnd || phaseEnd <= timerEnd))
+            context.Island.Publish(new IslandActivity(ActivityKey, IslandActivityKind.Timer, ClockParts.Span(engine.PomodoroLeft), pomodoro.Phase.ToString())
+            {
+                Icon = nameof(LucideIcons.Timer),
+                Progress = 1 - engine.PomodoroLeft.TotalMilliseconds / pomodoro.Length.TotalMilliseconds,
+            });
+        else if (engine.Soonest is { } timer)
             context.Island.Publish(new IslandActivity(ActivityKey, IslandActivityKind.Timer, ClockParts.Span(engine.Left(timer)), timer.Label)
             {
                 Icon = nameof(LucideIcons.Timer),

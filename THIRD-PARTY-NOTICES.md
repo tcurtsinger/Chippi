@@ -41,6 +41,10 @@ Chippi selects an audio format supported by Windows and decodes the saved file w
 
 The Command bar finds emoji by name from a trimmed copy of Unicode's emoji-test.txt 16.0 (`src/Features/Chippi.Features.CommandBar/Data/emoji.txt`: fully-qualified emoji without skin-tone variants or country flags, up to Emoji 15.1, with their names and subgroups). Source: https://unicode.org/Public/emoji/16.0/emoji-test.txt. Unicode License v3, reproduced below.
 
+## Bundled data: GeoNames cities
+
+Clock's World clock finds cities from a trimmed copy of GeoNames' `cities15000.txt` and `countryInfo.txt` (`src/Features/Chippi.Features.Clock/Data/cities.tsv`: cities over 100,000 people, with their name, country and IANA time zone). Data by GeoNames (https://www.geonames.org), licensed under Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: filtered by population and reduced to those columns.
+
 ## Runtime NuGet packages
 
 The self-contained app embeds these packages, each MIT licensed, copyright Microsoft Corporation:

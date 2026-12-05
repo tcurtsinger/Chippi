@@ -225,6 +225,86 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public void Pomodoro_runs_four_focus_rounds_with_breaks_between_and_rings_each_end()
+    {
+        var (engine, time, said, rang) = Make();
+        engine.StartPomodoro();
+        Assert.Equal((PomodoroPhase.Focus, 1), (engine.State.Pomodoro.Phase, engine.State.Pomodoro.Round));
+        Assert.Equal((PomodoroPhase.Break, TimeSpan.FromMinutes(5)), engine.PomodoroNext);
+        Assert.Equal(time.Utc + TimeSpan.FromMinutes(25), engine.NextDue());
+        var labels = new List<string>();
+        for (int round = 1; round <= 4; round++)
+        {
+            time.Advance(TimeSpan.FromMinutes(25));
+            engine.Check();
+            labels.Add(rang[^1].Label);
+            engine.Stop(ClockEngine.PomodoroId);
+            if (round == 4)
+                break;
+            Assert.Equal((PomodoroPhase.Break, round), (engine.State.Pomodoro.Phase, engine.State.Pomodoro.Round));
+            Assert.Equal(TimeSpan.FromMinutes(5), engine.PomodoroLeft); // the break starts at the focus's end
+            time.Advance(TimeSpan.FromMinutes(5));
+            engine.Check();
+            labels.Add(rang[^1].Label);
+            engine.Stop(ClockEngine.PomodoroId);
+            Assert.Equal((PomodoroPhase.Focus, round + 1), (engine.State.Pomodoro.Phase, engine.State.Pomodoro.Round));
+        }
+        Assert.Equal(["Focus done", "Break done", "Focus done", "Break done", "Focus done", "Break done", "Pomodoro done"], labels);
+        Assert.False(engine.State.Pomodoro.On);
+        Assert.Null(engine.NextDue());
+        Assert.Empty(said);
+        Assert.All(rang, r => Assert.False(r.CanSnooze));
+    }
+
+    [Fact]
+    public void Pomodoro_pauses_skips_and_stops()
+    {
+        var (engine, time, _, rang) = Make();
+        engine.SetPomodoroLengths(TimeSpan.FromMinutes(50), TimeSpan.FromMinutes(10));
+        engine.StartPomodoro();
+        time.Advance(TimeSpan.FromMinutes(20));
+        engine.PausePomodoro();
+        time.Advance(TimeSpan.FromHours(2));
+        Assert.Equal(TimeSpan.FromMinutes(30), engine.PomodoroLeft);
+        Assert.Null(engine.NextDue());
+        engine.SkipPomodoro(); // paused stays paused, on the break's full length
+        Assert.Equal((PomodoroPhase.Break, 1), (engine.State.Pomodoro.Phase, engine.State.Pomodoro.Round));
+        Assert.Equal(TimeSpan.FromMinutes(10), engine.PomodoroLeft);
+        Assert.False(engine.State.Pomodoro.Running);
+        engine.ResumePomodoro();
+        engine.SkipPomodoro();
+        Assert.Equal((PomodoroPhase.Focus, 2), (engine.State.Pomodoro.Phase, engine.State.Pomodoro.Round));
+        Assert.Equal(time.Utc + TimeSpan.FromMinutes(50), engine.NextDue());
+        Assert.Empty(rang); // Skip never rings
+        engine.StopPomodoro();
+        Assert.False(engine.State.Pomodoro.On);
+        Assert.Equal(TimeSpan.FromMinutes(50), engine.State.Pomodoro.Focus); // lengths stay
+        engine.SetPomodoroLengths(TimeSpan.Zero, TimeSpan.FromHours(5));
+        Assert.Equal((TimeSpan.FromMinutes(25), TimeSpan.FromMinutes(5)), (engine.State.Pomodoro.Focus, engine.State.Pomodoro.Break));
+    }
+
+    [Fact]
+    public void Pomodoro_phases_that_ended_while_quit_pass_silently_and_it_carries_on_in_step()
+    {
+        var (engine, time, _, _) = Make();
+        engine.StartPomodoro();
+        var state = engine.State;
+        time.Advance(TimeSpan.FromMinutes(25 + 5 + 10)); // round 1's focus and break are over; round 2's focus is 10 minutes in
+        var (later, _, said, rang) = Make(state, time);
+        later.Check();
+        Assert.Empty(rang);
+        Assert.Empty(said);
+        Assert.Equal((PomodoroPhase.Focus, 2), (later.State.Pomodoro.Phase, later.State.Pomodoro.Round));
+        Assert.Equal(TimeSpan.FromMinutes(15), later.PomodoroLeft);
+        time.Advance(TimeSpan.FromMinutes(15) + TimeSpan.FromSeconds(30)); // within the grace: it still rings
+        later.Check();
+        Assert.Equal("Focus done", Assert.Single(rang).Label);
+        time.Advance(ClockEngine.RingFor);
+        later.Check();
+        Assert.Equal("Focus done", Assert.Single(said)); // its notification, not "Focus done done"
+    }
+
+    [Fact]
     public void A_hand_edited_state_is_cleaned()
     {
         var (engine, _, _, _) = Make(new ClockState

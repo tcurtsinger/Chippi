@@ -43,6 +43,27 @@ public sealed record StopwatchState
     public IReadOnlyList<TimeSpan> Laps { get; init; } = [];
 }
 
+public enum PomodoroPhase { Focus, Break }
+
+/// <summary>
+/// Pomodoro: focus and break rounds (Focus 25 and Break 5 minutes by default, four rounds). <see cref="EndsAt"/> while it runs,
+/// <see cref="Left"/> while paused; neither when it's off. The island's Timer page shows it; the Clock window doesn't.
+/// </summary>
+public sealed record PomodoroState
+{
+    public const int Rounds = 4;
+    public TimeSpan Focus { get; init; } = TimeSpan.FromMinutes(25);
+    public TimeSpan Break { get; init; } = TimeSpan.FromMinutes(5);
+    public PomodoroPhase Phase { get; init; }
+    /// <summary>1 to <see cref="Rounds"/>.</summary>
+    public int Round { get; init; } = 1;
+    public DateTimeOffset? EndsAt { get; init; }
+    public TimeSpan? Left { get; init; }
+    public bool On => EndsAt is not null || Left is not null;
+    public bool Running => EndsAt is not null;
+    public TimeSpan Length => Phase == PomodoroPhase.Focus ? Focus : Break;
+}
+
 /// <summary>What's ringing: an alarm (with Snooze if it allows it) or a timer, since when.</summary>
 public sealed record Ringing(Guid Id, bool IsAlarm, string Time, string Label, bool CanSnooze, string Sound, DateTimeOffset Since);
 
@@ -53,6 +74,7 @@ public sealed record ClockState
     public IReadOnlyList<ClockTimer> Timers { get; init; } = [];
     public IReadOnlyList<RecentTimer> Recent { get; init; } = [];
     public StopwatchState Stopwatch { get; init; } = new();
+    public PomodoroState Pomodoro { get; init; } = new();
 
     /// <summary>Snoozed alarms and when each rings again.</summary>
     public IReadOnlyDictionary<Guid, DateTimeOffset> Snoozed { get; init; } = new Dictionary<Guid, DateTimeOffset>();
@@ -243,6 +265,75 @@ public sealed class ClockEngine
     /// <summary>The lap running now (since the last Lap).</summary>
     public TimeSpan CurrentLap => Elapsed - _state.Stopwatch.Laps.Aggregate(TimeSpan.Zero, (a, b) => a + b);
 
+    // ---------- Pomodoro ----------
+
+    /// <summary>The id a Pomodoro ring carries.</summary>
+    public static readonly Guid PomodoroId = new("5c0a1d0e-7a3b-4f0e-9c1d-506f6d6f646f");
+
+    /// <summary>Focus, round 1, from now.</summary>
+    public void StartPomodoro()
+    {
+        var p = _state.Pomodoro;
+        Hush(PomodoroId);
+        Set(_state with { Pomodoro = p with { Phase = PomodoroPhase.Focus, Round = 1, EndsAt = Now + p.Focus, Left = null } });
+    }
+
+    public void PausePomodoro()
+    {
+        if (_state.Pomodoro is { EndsAt: { } end } p)
+            Set(_state with { Pomodoro = p with { EndsAt = null, Left = Max(end - Now) } });
+    }
+
+    public void ResumePomodoro()
+    {
+        if (_state.Pomodoro is { EndsAt: null, Left: { } left } p)
+            Set(_state with { Pomodoro = p with { EndsAt = Now + left, Left = null } });
+    }
+
+    /// <summary>The next phase from now, without ringing; after the last focus, off.</summary>
+    public void SkipPomodoro()
+    {
+        if (!_state.Pomodoro.On)
+            return;
+        Hush(PomodoroId);
+        var next = Advance(_state.Pomodoro, Now);
+        if (!_state.Pomodoro.Running && next.On)
+            next = next with { EndsAt = null, Left = next.Length }; // paused stays paused
+        Set(_state with { Pomodoro = next });
+    }
+
+    public void StopPomodoro()
+    {
+        Hush(PomodoroId);
+        Set(_state with { Pomodoro = _state.Pomodoro with { Phase = PomodoroPhase.Focus, Round = 1, EndsAt = null, Left = null } });
+    }
+
+    /// <summary>Focus and Break lengths (1–120 min); a running phase keeps its own.</summary>
+    public void SetPomodoroLengths(TimeSpan focus, TimeSpan brk) =>
+        Set(_state with { Pomodoro = _state.Pomodoro with { Focus = Length(focus, 25), Break = Length(brk, 5) } });
+
+    public TimeSpan PomodoroLeft => _state.Pomodoro is { EndsAt: { } end } ? Max(end - Now) : _state.Pomodoro.Left ?? _state.Pomodoro.Focus;
+
+    /// <summary>The phase after this one and its length ("Break 5 min next"); null after the last focus or when off.</summary>
+    public (PomodoroPhase Phase, TimeSpan Length)? PomodoroNext => _state.Pomodoro switch
+    {
+        { On: false } => null,
+        { Phase: PomodoroPhase.Focus, Round: PomodoroState.Rounds } => null,
+        { Phase: PomodoroPhase.Focus } p => (PomodoroPhase.Break, p.Break),
+        var p => (PomodoroPhase.Focus, p.Focus),
+    };
+
+    // Focus n → Break n → Focus n+1; the last focus ends it. The next phase starts at `from`.
+    private static PomodoroState Advance(PomodoroState p, DateTimeOffset from) => p switch
+    {
+        { Phase: PomodoroPhase.Focus, Round: >= PomodoroState.Rounds } => p with { Phase = PomodoroPhase.Focus, Round = 1, EndsAt = null, Left = null },
+        { Phase: PomodoroPhase.Focus } => p with { Phase = PomodoroPhase.Break, EndsAt = from + p.Break, Left = null },
+        _ => p with { Phase = PomodoroPhase.Focus, Round = p.Round + 1, EndsAt = from + p.Focus, Left = null },
+    };
+
+    private static TimeSpan Length(TimeSpan span, int fallback) =>
+        span >= TimeSpan.FromMinutes(1) && span <= TimeSpan.FromMinutes(120) ? span : TimeSpan.FromMinutes(fallback);
+
     // ---------- Ringing ----------
 
     /// <summary>Snoozes an alarm that's ringing, for 9 minutes.</summary>
@@ -270,7 +361,8 @@ public sealed class ClockEngine
         var now = Now;
         var times = _state.Timers.Where(t => t.EndsAt is not null && _ringing.All(r => r.Id != t.Id)).Select(t => t.EndsAt!.Value)
             .Concat(_state.Alarms.Select(a => NextRing(a, now)).OfType<DateTimeOffset>())
-            .Concat(_ringing.Select(r => r.Since + RingFor));
+            .Concat(_ringing.Select(r => r.Since + RingFor))
+            .Concat(_state.Pomodoro.EndsAt is { } pomodoro ? [pomodoro] : []);
         return times.Any() ? times.Min() : null;
     }
 
@@ -289,7 +381,7 @@ public sealed class ClockEngine
         foreach (var ring in _ringing.Where(r => now - r.Since >= RingFor).ToList())
         {
             Hush(ring.Id);
-            Announce?.Invoke(ring.IsAlarm ? $"{ring.Time} alarm" : $"{ring.Label} done", ring.IsAlarm ? ring.Label : null);
+            Announce?.Invoke(ring.IsAlarm ? $"{ring.Time} alarm" : ring.Id == PomodoroId ? ring.Label : $"{ring.Label} done", ring.IsAlarm ? ring.Label : null);
             if (!ring.IsAlarm)
                 _state = _state with { Timers = [.. _state.Timers.Where(t => t.Id != ring.Id)] };
             changed = true;
@@ -299,6 +391,27 @@ public sealed class ClockEngine
         {
             changed = true;
             Ring(new Ringing(timer.Id, false, "00:00", timer.Label, false, ClockSounds.Default, now));
+        }
+
+        if (_state.Pomodoro is { EndsAt: { } phaseEnd } pomodoro && phaseEnd <= now)
+        {
+            // Phases that ended while the PC slept or Chippi was quit pass silently, each from the last one's end; only one that ended
+            // within the grace rings.
+            changed = true;
+            var ended = pomodoro;
+            var p = pomodoro;
+            while (p.EndsAt is { } end && end <= now)
+            {
+                ended = p;
+                p = Advance(p, end);
+            }
+            _state = _state with { Pomodoro = p };
+            if (now - ended.EndsAt!.Value <= Grace)
+            {
+                Hush(PomodoroId);
+                string label = !p.On ? "Pomodoro done" : ended.Phase == PomodoroPhase.Focus ? "Focus done" : "Break done";
+                Ring(new Ringing(PomodoroId, false, "00:00", label, false, ClockSounds.Default, now));
+            }
         }
 
         var snoozed = new Dictionary<Guid, DateTimeOffset>(_state.Snoozed);
@@ -366,6 +479,14 @@ public sealed class ClockEngine
         Timers = [.. (state.Timers ?? []).Where(t => t is not null && t.Duration > TimeSpan.Zero && t.Duration < TimeSpan.FromDays(1)).Take(50)],
         Recent = [.. (state.Recent ?? []).Where(r => r is not null && r.Duration > TimeSpan.Zero).Take(MaxRecent)],
         Stopwatch = state.Stopwatch ?? new StopwatchState(),
+        Pomodoro = state.Pomodoro is { } p ? p with
+        {
+            Focus = Length(p.Focus, 25),
+            Break = Length(p.Break, 5),
+            Round = Math.Clamp(p.Round, 1, PomodoroState.Rounds),
+            Phase = Enum.IsDefined(p.Phase) ? p.Phase : PomodoroPhase.Focus,
+            Left = p.EndsAt is null && p.Left is { } l && l > TimeSpan.Zero && l <= TimeSpan.FromMinutes(120) ? l : null,
+        } : new PomodoroState(),
         Snoozed = state.Snoozed ?? new Dictionary<Guid, DateTimeOffset>(),
     };
 }
