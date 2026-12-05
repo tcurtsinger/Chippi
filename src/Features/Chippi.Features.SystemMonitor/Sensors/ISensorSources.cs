@@ -25,7 +25,7 @@ public interface IGpuSource : IDisposable
     /// <param name="sensors">Also read temperature and fan (D3DKMT, NVML): what a page and the GPU temperature alert show, not the history.</param>
     /// <param name="processes">Also each process's load, with the load (a GPU page's top apps).</param>
     /// <returns>Adapters with a display driver, without the Microsoft Basic Render Driver; empty when none.</returns>
-    IReadOnlyList<GpuReading> Read(bool load, bool sensors = true, bool processes = true);
+    IReadOnlyList<GpuReading> Read(bool load, bool sensors = true, bool processes = true, bool processMemory = false);
 }
 
 public interface INetworkSource

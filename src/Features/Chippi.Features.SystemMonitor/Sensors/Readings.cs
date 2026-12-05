@@ -26,6 +26,7 @@ public sealed record MemoryReading(ulong UsedBytes, ulong TotalBytes, ulong Comm
 /// <param name="FanRpm">Measured fan speed (D3DKMT); null when stopped or not reported, which drivers report alike as 0.</param>
 /// <param name="FanPercent">NVIDIA's intended fan speed (NVML), a percentage, never RPM.</param>
 /// <param name="ProcessLoads">Each process's busiest engine on this GPU, by process ID; read with the load.</param>
+/// <param name="ProcessMemory">Each process's dedicated GPU memory on this GPU, by process ID; read only when asked for.</param>
 public sealed record GpuReading(
     string Id,
     string Name,
@@ -36,7 +37,8 @@ public sealed record GpuReading(
     double? TemperatureC = null,
     uint? FanRpm = null,
     uint? FanPercent = null,
-    IReadOnlyDictionary<int, double>? ProcessLoads = null);
+    IReadOnlyDictionary<int, double>? ProcessLoads = null,
+    IReadOnlyDictionary<int, ulong>? ProcessMemory = null);
 
 /// <summary>A real network adapter (hardware, not a filter-driver copy).</summary>
 /// <param name="Id">InterfaceGuid.</param>

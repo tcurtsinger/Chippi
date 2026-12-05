@@ -22,17 +22,19 @@ internal sealed class GpuSource : IGpuSource
     private long _refreshed = long.MinValue;
     private Nvml? _nvml;
     private bool _nvmlTried;
-    private PdhQuery? _load;
+    private PdhQuery? _load, _processMemory;
+    private nint _processDedicated;
     private nint _engine, _dedicated, _shared;
     private readonly RateClock _loadClock = new();
     // Each engine's load summed over its processes, by adapter; and by process, for a GPU page's top apps.
     private readonly Dictionary<(int Adapter, int Phys, int Engine), double> _engines = [];
     private readonly Dictionary<(int Adapter, int Pid, int Phys, int Engine), double> _processEngines = [];
 
-    public IReadOnlyList<GpuReading> Read(bool load, bool sensors = true, bool processes = true)
+    public IReadOnlyList<GpuReading> Read(bool load, bool sensors = true, bool processes = true, bool processMemory = false)
     {
         Refresh();
         var counters = load ? ReadLoad(processes) : null;
+        var memory = processMemory ? ReadProcessMemory() : null;
         var readings = new List<GpuReading>(_adapters.Count);
         for (int i = 0; i < _adapters.Count; i++)
         {
@@ -59,7 +61,8 @@ internal sealed class GpuSource : IGpuSource
                 temperature,
                 fanRpm,
                 fanPercent,
-                c.Processes));
+                c.Processes,
+                memory?[i]));
         }
         return readings;
     }
@@ -73,6 +76,8 @@ internal sealed class GpuSource : IGpuSource
         _nvml = null;
         _load?.Dispose();
         _load = null;
+        _processMemory?.Dispose();
+        _processMemory = null;
     }
 
     private void Refresh()
@@ -166,6 +171,31 @@ internal sealed class GpuSource : IGpuSource
         var shared = Memory(_shared);
         for (int a = 0; a < result.Length; a++)
             (result[a].Dedicated, result[a].Shared) = (dedicated[a], shared[a]);
+        return result;
+    }
+
+    // Process memory instances are "pid_N_luid_0x…_0x…_phys_P": each process's dedicated memory, summed over an adapter's physical parts.
+    // Its own query, so the System pages never pay for it.
+    private Dictionary<int, ulong>?[] ReadProcessMemory()
+    {
+        if (_processMemory is null)
+        {
+            _processMemory = new PdhQuery();
+            _processDedicated = _processMemory.Add(@"\GPU Process Memory(*)\Dedicated Usage");
+        }
+        _processMemory.Collect();
+        var result = new Dictionary<int, ulong>?[_adapters.Count];
+        foreach (var instance in _processMemory.Instances(_processDedicated))
+        {
+            if (instance.Value is not { } value || !Between(instance.Name, "pid_", "_luid", out var p) || !Number(p, out int pid) || pid <= 0
+                || !Between(instance.Name, "luid_", "_phys", out var luid))
+                continue;
+            int adapter = AdapterOf(luid);
+            if (adapter < 0)
+                continue;
+            var sums = result[adapter] ??= [];
+            sums[pid] = sums.GetValueOrDefault(pid) + (ulong)value;
+        }
         return result;
     }
 

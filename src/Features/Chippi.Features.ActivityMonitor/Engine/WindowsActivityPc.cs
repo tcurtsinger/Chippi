@@ -47,7 +47,7 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
         var readings = _sensors.Processes.Read();
         var users = Users();
         var connections = Connections();
-        var gpu = Gpu(out double? gpuLoad, out ulong? gpuMemory);
+        var gpu = Gpu(out double? gpuLoad, out ulong? gpuMemory, out var gpuProcessMemory);
         var (apps, hung) = Windows();
 
         var processes = new List<AmProcess>(readings.Count);
@@ -82,6 +82,7 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
                 WriteRate = writeRate,
                 Connections = connections.GetValueOrDefault(r.Id),
                 Gpu = gpu is null ? null : gpu.GetValueOrDefault(r.Id),
+                GpuMemory = gpuProcessMemory is not null && gpuProcessMemory.TryGetValue(r.Id, out ulong m) ? m : null,
                 Admin = admin,
                 Protected = service || Critical.Contains(r.App) || (!mine && user.Sid is not null && !admin),
                 Hung = hung.Contains(r.Id),
@@ -143,13 +144,14 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
         return counts;
     }
 
-    // Each process's busiest GPU engine (the largest over the adapters); null without engine counters.
-    private Dictionary<int, double>? Gpu(out double? load, out ulong? memory)
+    // Each process's busiest GPU engine (the largest over the adapters); null without engine counters. Its dedicated GPU memory, over the adapters.
+    private Dictionary<int, double>? Gpu(out double? load, out ulong? memory, out Dictionary<int, ulong>? processMemory)
     {
         load = null;
         memory = null;
+        processMemory = null;
         IReadOnlyList<GpuReading> gpus;
-        try { gpus = _sensors.Gpu.Read(load: true, sensors: false, processes: true); }
+        try { gpus = _sensors.Gpu.Read(load: true, sensors: false, processes: true, processMemory: true); }
         catch (Exception ex)
         {
             Log.Warn("Activity Monitor: reading the GPU failed", ex);
@@ -162,6 +164,12 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
                 load = Math.Max(load ?? 0, l);
             if (gpu.DedicatedUsedBytes is { } d)
                 memory = (memory ?? 0) + d;
+            if (gpu.ProcessMemory is { } bytes)
+            {
+                processMemory ??= [];
+                foreach (var (pid, value) in bytes)
+                    processMemory[pid] = processMemory.GetValueOrDefault(pid) + value;
+            }
             if (gpu.ProcessLoads is not { } loads)
                 continue;
             byPid ??= [];
