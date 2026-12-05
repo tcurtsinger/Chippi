@@ -149,4 +149,27 @@ public sealed class FirstFrameTests
         Assert.Null(frames);
         Assert.Equal(1, revealed);
     }
+
+    [Fact]
+    public void Launchpad_has_its_window_and_glass_before_the_first_open() => IconStyleTests.OnSta(() =>
+    {
+        // Lux's cold opens, #403: the glass made on the press came a sample after the grid. Made ahead, hidden, a cold open is a warm one.
+        var settings = new LaunchpadTests.MemorySettings { Value = new MacDesktopSettings { Style = DesktopStyle.Windows, MenuBar = false, Dock = false, LaunchpadShortcut = null, ForceQuitShortcut = null } };
+        var module = new MacDesktopModule(canTakeTaskbar: () => false);
+        module.StartAsync(new Chippi.Core.Modules.ModuleContext(MacDesktopModule.Id, settings, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+            new Chippi.Core.Island.IslandActivityHub().CreatePublisher(MacDesktopModule.Id), new LaunchpadTests.Ui())
+        { Shortcuts = new Chippi.Core.Shortcuts.ShortcutService(new LaunchpadTests.Registrar()) }, default).GetAwaiter().GetResult();
+        try
+        {
+            var window = module.PrepareLaunchpad();
+            Assert.NotNull(window);
+            Assert.False(window.IsOpen);
+            Assert.False(window.IsVisible);
+            // With transparency effects off there's no glass at all, before or after.
+            using var probe = DockBackdrop.Create(light: false);
+            Assert.Equal(probe is not null, window.HasGlass);
+            Assert.Same(window, module.PrepareLaunchpad());
+        }
+        finally { module.StopAsync(default).GetAwaiter().GetResult(); }
+    });
 }

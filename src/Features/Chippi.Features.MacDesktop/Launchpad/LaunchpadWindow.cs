@@ -71,6 +71,20 @@ internal sealed class LaunchpadWindow : Window
             Open();
     }
 
+    /// <summary>
+    /// Makes the window's handle and its glass ahead of the first open (the module's start, the pointer on the tile), so a cold open takes the
+    /// warm path: made on the press, the glass came a sample after the grid (Lux's cold opens, #403). Nothing shows.
+    /// </summary>
+    public void Prepare()
+    {
+        _glass ??= DockBackdrop.Create(ThemeManager.IsLight);
+        View.SetBlurred(_glass is not null);
+        new WindowInteropHelper(this).EnsureHandle();
+    }
+
+    /// <summary>The glass exists (tests: made before the first open). False also with transparency effects off.</summary>
+    internal bool HasGlass => _glass is not null;
+
     /// <summary>Opens on the display under the pointer, already filled.</summary>
     private readonly Chippi.UI.Controls.AfterFirstFrame _drawn = new();
 
@@ -81,8 +95,7 @@ internal sealed class LaunchpadWindow : Window
         if (Native.Area(Native.MonitorFromPoint(new Native.Point { X = (int)at.X, Y = (int)at.Y }, 2)) is not { } area)
             return;
         _before = Native.GetForegroundWindow();
-        _glass ??= DockBackdrop.Create(ThemeManager.IsLight);
-        View.SetBlurred(_glass is not null);
+        Prepare();
         Left = area.Monitor.Left / area.Scale;
         Top = area.Monitor.Top / area.Scale;
         Width = area.Monitor.Width / area.Scale;
