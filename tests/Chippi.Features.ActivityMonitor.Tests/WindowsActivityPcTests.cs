@@ -27,5 +27,7 @@ public sealed class WindowsActivityPcTests
         Assert.Equal(Process.GetCurrentProcess().StartTime.ToFileTimeUtc(), me.StartTime);
         Assert.True(snapshot.Totals.MemoryTotal > snapshot.Totals.MemoryUsed);
         Assert.Contains(snapshot.Processes, p => p.Exe.Equals("csrss.exe", StringComparison.OrdinalIgnoreCase) && p.Protected);
+        Assert.Contains("testhost", ((IActivityPc)pc).CommandLine(me.Pid, me.StartTime) ?? "", StringComparison.OrdinalIgnoreCase);
+        Assert.Null(((IActivityPc)pc).CommandLine(me.Pid, me.StartTime + 1));
     }
 }

@@ -312,6 +312,8 @@ public partial class App : Application
         macDesktop.FinderFolders = folders;
         macDesktop.Changed += finder.ShellChanged;
         shell.Registry.Register(finder);
+        // Activity Monitor: a bundled app of the macOS shell (Shared/activity-monitor-brief.md), opened by its command.
+        shell.Registry.Register(new Chippi.Features.ActivityMonitor.ActivityMonitorModule());
         // Spotlight: Search opens as its own window while the macOS shell is on (Shared/spotlight-launchpad-brief.md).
         commandBar.ShellOn = () => macDesktop is { IsRunning: true, Settings.IsMac: true };
         var spotlight = new Chippi.Features.MacDesktop.ShellSpotlight(

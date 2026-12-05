@@ -12,7 +12,7 @@ namespace Chippi.Features.ActivityMonitor.Engine;
 /// </summary>
 public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null)
 {
-    private readonly Queue<double?> _graph = new();
+    private readonly Queue<double?> _graph = new(), _graph2 = new();
     private AmSnapshot _last = new([], new(), DateTimeOffset.MinValue);
     private AmTab _tab = AmTab.Cpu;
 
@@ -41,6 +41,9 @@ public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null)
     /// <summary>The footer's graph for the tab: oldest first, up to 30 points (null where a poll had no reading).</summary>
     public IReadOnlyList<double?> Graph => [.. _graph];
 
+    /// <summary>The graph's second line: CPU's system share, I/O's writes, Network's sends; null points elsewhere.</summary>
+    public IReadOnlyList<double?> Graph2 => [.. _graph2];
+
     /// <summary>The last End's outcome, as the window shows it ("Kept", "End failed"); empty for none.</summary>
     public string Status { get; private set; } = "";
 
@@ -54,10 +57,41 @@ public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null)
             Log.Warn("Activity Monitor: reading processes failed", ex);
             return;
         }
+        Apply(snapshot);
+    }
+
+    private bool _reading;
+
+    /// <summary>The window's poll: the read on a worker thread, the result on the caller's; a poll while one reads is skipped.</summary>
+    public async Task RefreshAsync()
+    {
+        if (_reading)
+            return;
+        _reading = true;
+        try
+        {
+            AmSnapshot snapshot;
+            try { snapshot = await Task.Run(pc.Read); }
+            catch (Exception ex)
+            {
+                Log.Warn("Activity Monitor: reading processes failed", ex);
+                return;
+            }
+            Apply(snapshot);
+        }
+        finally { _reading = false; }
+    }
+
+    /// <summary>A poll read elsewhere (the module's read before the window opens).</summary>
+    public void Apply(AmSnapshot snapshot)
+    {
         _last = snapshot;
         _graph.Enqueue(Point(snapshot.Totals, _tab));
+        _graph2.Enqueue(Second(snapshot.Totals, _tab));
         while (_graph.Count > AmRules.GraphPoints)
             _graph.Dequeue();
+        while (_graph2.Count > AmRules.GraphPoints)
+            _graph2.Dequeue();
         Rebuild();
     }
 
@@ -68,6 +102,14 @@ public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null)
         AmTab.Io => totals.DiskRead is { } r ? r + (totals.DiskWrite ?? 0) : null,
         AmTab.Network => totals.NetReceive is { } rx ? rx + (totals.NetSend ?? 0) : null,
         _ => totals.GpuLoad,
+    };
+
+    private static double? Second(AmTotals totals, AmTab tab) => tab switch
+    {
+        AmTab.Cpu => totals.CpuSystem,
+        AmTab.Io => totals.DiskWrite,
+        AmTab.Network => totals.NetSend,
+        _ => null,
     };
 
     /// <summary>A tab (its button, Ctrl+1–5): its own columns and sort, and a new graph.</summary>
@@ -82,7 +124,9 @@ public sealed class AmModel(IActivityPc pc, Func<IAdminHelper?>? admin = null)
             Ascending = false;
         }
         _graph.Clear();
+        _graph2.Clear();
         _graph.Enqueue(Point(_last.Totals, tab));
+        _graph2.Enqueue(Second(_last.Totals, tab));
         Rebuild();
     }
 

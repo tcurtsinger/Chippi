@@ -67,9 +67,15 @@ public sealed record AmTotals
     public ulong MemoryUsed { get; init; }
     public ulong MemoryTotal { get; init; }
 
+    /// <summary>Windows' file cache; null when not read.</summary>
+    public ulong? MemoryCached { get; init; }
+
     /// <summary>The disks' read and write bytes a second (Windows' disk counters); null until a second poll.</summary>
     public double? DiskRead { get; init; }
     public double? DiskWrite { get; init; }
+
+    /// <summary>The busiest disk's volumes ("C:"); null when no disk is busy or Windows has no disk counters.</summary>
+    public string? BusiestDisk { get; init; }
 
     /// <summary>All adapters' receive and send bytes a second; null until a second poll.</summary>
     public double? NetReceive { get; init; }
@@ -78,6 +84,7 @@ public sealed record AmTotals
     /// <summary>The GPUs' busiest load (percent); null on a GPU without counters.</summary>
     public double? GpuLoad { get; init; }
     public ulong? GpuMemoryUsed { get; init; }
+    public ulong? GpuMemoryTotal { get; init; }
 }
 
 /// <summary>One poll: every process and the totals.</summary>
@@ -92,4 +99,7 @@ public interface IActivityPc
 
     /// <summary>Ends the owner's own process <paramref name="pid"/> if it still started at <paramref name="startTime"/>.</summary>
     AmEndOutcome End(int pid, long startTime);
+
+    /// <summary>Its command line, read when Info opens; null when Windows won't say or it's no longer that process.</summary>
+    string? CommandLine(int pid, long startTime) => null;
 }

@@ -25,6 +25,13 @@ public sealed class MenuBarItemKeysTests
     }
 
     [Fact]
+    public void Launchpad_and_the_chippi_menu_open_activity_monitor_by_its_own_keys()
+    {
+        Assert.Equal(Chippi.Features.ActivityMonitor.ActivityMonitorModule.Id, Chippi.Features.MacDesktop.Launchpad.BundledApps.ActivityMonitorFeature);
+        Assert.Equal(Chippi.Features.ActivityMonitor.ActivityMonitorModule.OpenCommand, Chippi.Features.MacDesktop.Launchpad.BundledApps.ActivityMonitorCommand);
+    }
+
+    [Fact]
     public void Each_item_names_its_features_own_command_or_page()
     {
         Assert.Equal(Chippi.Features.CommandBar.CommandBarModule.OpenCommand, BarItems.SearchCommand);

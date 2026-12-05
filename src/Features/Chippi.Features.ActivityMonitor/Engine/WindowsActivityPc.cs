@@ -67,7 +67,7 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
             bool mine = user.Sid is not null && user.Sid == _me;
             bool service = r.SessionId == 0 || user.Sid is "S-1-5-18" or "S-1-5-19" or "S-1-5-20";
             bool admin = elevated[key] = _elevated.TryGetValue(key, out bool known) ? known : Elevated(r.Id);
-            processes.Add(new AmProcess(r.Id, r.StartTime, r.ParentId, r.App, r.Name)
+            processes.Add(new AmProcess(r.Id, r.StartTime, r.ParentId, System.IO.Path.GetFileName(r.Path) is { Length: > 0 } file ? file : r.App, r.Name)
             {
                 Path = r.Path,
                 User = user.Name,
@@ -101,21 +101,27 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
 
     private AmTotals Totals(double? gpuLoad, ulong? gpuMemory)
     {
-        var cpu = _sensors.Cpu.Read(perProcessor: false);
+        var (user, system) = Cpu();
         var memory = _sensors.Memory.Read();
         var disks = _sensors.Disks.Read();
         var adapters = _sensors.Network.Read();
         return new AmTotals
         {
-            CpuUser = cpu?.Utility, // Windows' processor utility: user and system together
+            CpuUser = user,
+            CpuSystem = system,
             MemoryUsed = memory.UsedBytes,
             MemoryTotal = memory.TotalBytes,
+            MemoryCached = Cached(),
             DiskRead = disks is null ? null : Sum(disks.Select(d => d.ReadBytesPerSecond)),
             DiskWrite = disks is null ? null : Sum(disks.Select(d => d.WriteBytesPerSecond)),
+            BusiestDisk = disks?.Where(d => d.ActivePercent > 0).MaxBy(d => d.ActivePercent) is { } busiest
+                ? string.Join(" ", busiest.Volumes.Select(v => v.Letter).Where(n => !string.IsNullOrEmpty(n))) is { Length: > 0 } names ? names : $"Disk {busiest.Number}"
+                : null,
             NetReceive = Sum(adapters.Select(a => a.ReceiveBytesPerSecond)),
             NetSend = Sum(adapters.Select(a => a.SendBytesPerSecond)),
             GpuLoad = gpuLoad,
             GpuMemoryUsed = gpuMemory,
+            GpuMemoryTotal = _gpuTotal,
         };
 
         static double? Sum(IEnumerable<double?> values)
@@ -158,12 +164,15 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
             return null;
         }
         Dictionary<int, double>? byPid = null;
+        ulong? total = null;
         foreach (var gpu in gpus)
         {
             if (gpu.Load is { } l)
                 load = Math.Max(load ?? 0, l);
             if (gpu.DedicatedUsedBytes is { } d)
                 memory = (memory ?? 0) + d;
+            if (gpu.DedicatedTotalBytes is { } t)
+                total = (total ?? 0) + t;
             if (gpu.ProcessMemory is { } bytes)
             {
                 processMemory ??= [];
@@ -176,8 +185,49 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
             foreach (var (pid, value) in loads)
                 byPid[pid] = Math.Max(byPid.GetValueOrDefault(pid), value);
         }
+        _gpuTotal = total;
         return byPid;
     }
+
+    private ulong? _gpuTotal;
+    private (long Idle, long Kernel, long User)? _cpu;
+
+    // The processors' user and system shares since the last poll (GetSystemTimes; kernel time includes idle).
+    private (double? User, double? System) Cpu()
+    {
+        if (!GetSystemTimes(out long idle, out long kernel, out long user))
+            return (null, null);
+        var before = _cpu;
+        _cpu = (idle, kernel, user);
+        if (before is not { } b)
+            return (null, null);
+        double total = (kernel - b.Kernel) + (user - b.User);
+        if (total <= 0)
+            return (null, null);
+        double busyKernel = Math.Max(0, (kernel - b.Kernel) - (idle - b.Idle));
+        return (100.0 * (user - b.User) / total, 100.0 * busyKernel / total);
+    }
+
+    // Windows' file cache (GetPerformanceInfo's SystemCache pages).
+    private static ulong? Cached()
+    {
+        var info = new PerformanceInfo { Size = (uint)Marshal.SizeOf<PerformanceInfo>() };
+        return GetPerformanceInfo(ref info, info.Size) ? (ulong)info.SystemCache * (ulong)info.PageSize : null;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PerformanceInfo
+    {
+        public uint Size;
+        public nuint CommitTotal, CommitLimit, CommitPeak, PhysicalTotal, PhysicalAvailable, SystemCache, KernelTotal, KernelPaged, KernelNonpaged, PageSize;
+        public uint HandleCount, ProcessCount, ThreadCount;
+    }
+
+    [LibraryImport("psapi.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetPerformanceInfo(ref PerformanceInfo info, uint size);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetSystemTimes(out long idle, out long kernel, out long user);
 
     // The taskbar's windows: whose they are (an app) and which aren't responding.
     private (HashSet<int> Apps, HashSet<int> Hung) Windows()
@@ -267,7 +317,44 @@ internal sealed partial class WindowsActivityPc : IActivityPc, IDisposable
         finally { CloseHandle(process); }
     }
 
+    public unsafe string? CommandLine(int pid, long startTime)
+    {
+        nint process = OpenProcess(QueryLimited, false, (uint)pid);
+        if (process == 0)
+            return null;
+        try
+        {
+            if (!GetProcessTimes(process, out long created, out _, out _, out _) || created != startTime)
+                return null;
+            // ProcessCommandLineInformation (60): a UNICODE_STRING and its text, with limited query rights only.
+            const int ProcessCommandLineInformation = 60;
+            var buffer = new byte[8192];
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                fixed (byte* data = buffer)
+                {
+                    int status = NtQueryInformationProcess(process, ProcessCommandLineInformation, data, buffer.Length, out int needed);
+                    if (status == unchecked((int)0xC0000004) && needed > buffer.Length && needed < 1 << 20) // STATUS_INFO_LENGTH_MISMATCH
+                    {
+                        buffer = new byte[needed];
+                        continue;
+                    }
+                    if (status != 0)
+                        return null;
+                    ushort length = *(ushort*)data;
+                    char* text = *(char**)(data + IntPtr.Size);
+                    return length == 0 || text is null ? null : new string(text, 0, length / 2);
+                }
+            }
+            return null;
+        }
+        finally { CloseHandle(process); }
+    }
+
     public void Dispose() => _sensors.Dispose();
+
+    [LibraryImport("ntdll.dll")]
+    private static unsafe partial int NtQueryInformationProcess(nint process, int cls, byte* info, int length, out int returned);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct WtsProcessInfoEx

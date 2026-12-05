@@ -215,6 +215,18 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public async Task The_windows_poll_reads_on_a_worker_and_skips_a_poll_while_one_reads()
+    {
+        var pc = new FakePc { Processes = Fixture() };
+        var model = new AmModel(pc);
+        await Task.WhenAll(model.RefreshAsync(), model.RefreshAsync());
+        Assert.Equal(1, pc.Reads);
+        Assert.Equal(Fixture().Count, model.Last.Processes.Count);
+        Assert.Equal([15.0], model.Graph);
+        Assert.Equal([5.0], model.Graph2); // CPU's system share
+    }
+
+    [Fact]
     public void Numbers_read_as_the_table_shows_them()
     {
         Assert.Equal("—", AmRules.Bytes(null));
