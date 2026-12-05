@@ -96,7 +96,11 @@ internal sealed class ForceQuitWindow : Window
         Left = (area.Monitor.Left + area.Monitor.Width / 2) / area.Scale - width / 2;
         Top = (area.Monitor.Top + area.Monitor.Height * 0.24) / area.Scale;
         IsOpen = true;
+        // The glass is placed while hidden and shown with the window, never before it.
+        new WindowInteropHelper(this).EnsureHandle();
+        _glass?.Place(_hwnd, new Rect(Left * _scale, Top * _scale, width * _scale, View.DesiredSize.Height * _scale), ForceQuitView.Corner * _scale, show: false);
         Show();
+        _glass?.Reveal();
         PlaceGlass();
         if (_hwnd != 0 && ForegroundRight.Take(_hwnd))
             Activate();
@@ -121,5 +125,7 @@ internal sealed class ForceQuitWindow : Window
         _refresh.Stop();
         _glass?.Hide();
         Hide();
+        // The hidden window keeps its last frame (the last list) and Windows would show it again on the next open: cleared.
+        Chippi.UI.Controls.RetainedFrame.Clear(_hwnd);
     }
 }

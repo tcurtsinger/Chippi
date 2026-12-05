@@ -32,6 +32,22 @@ public sealed class SpotlightTests
     // ----- The grouped search -----
 
     [Fact]
+    public void The_pop_starts_clear_and_small_before_the_window_shows_even_after_a_fade_that_held_it_whole() => WpfTestThread.Run(() =>
+    {
+        // Travis, 2026-12-04: windows flashed whole before opening. The last open's fade holds 1, which outranks a value set later.
+        var view = new Border();
+        view.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.Zero));
+        SpotlightWindow.StartPop(view, reduced: false);
+        Assert.Equal(0, view.Opacity);
+        Assert.False(view.HasAnimatedProperties);
+        var scale = Assert.IsType<ScaleTransform>(view.RenderTransform);
+        Assert.Equal((0.97, 0.97), (scale.ScaleX, scale.ScaleY));
+        SpotlightWindow.StartPop(view, reduced: true);
+        Assert.Equal(1, view.Opacity);
+        Assert.Same(Transform.Identity, view.RenderTransform);
+    });
+
+    [Fact]
     public void Typing_groups_the_results_under_a_top_hit_and_their_kinds_with_the_web_last() => WpfTestThread.Run(() =>
     {
         using var rig = new Rig();

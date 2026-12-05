@@ -87,17 +87,27 @@ internal sealed class LaunchpadWindow : Window
         Height = area.Monitor.Height / area.Scale;
         IsOpen = true;
         View.Opened();
+        // Everything the first frame shows is set while it's hidden (Travis, 2026-12-04: it flashed before it opened): the fade's start
+        // (the last open's animation held 1), and the glass placed but hidden, shown with the window, never before it.
+        StartFade(View, Motion.IsReduced);
+        new WindowInteropHelper(this).EnsureHandle();
+        _glass?.Place(_hwnd, area.Monitor, 0, show: false);
         Show();
-        _glass?.Place(_hwnd, area.Monitor, 0);
+        _glass?.Reveal();
         if (_hwnd != 0 && ForegroundRight.Take(_hwnd))
             Activate();
         View.Field.Focus();
         Keyboard.Focus(View.Field);
-        if (Motion.IsReduced)
-            View.Opacity = 1;
-        else
+        if (!Motion.IsReduced)
             View.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(FadeMs)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
         Log.Info($"Launchpad: opened in {timer.Elapsed.TotalMilliseconds:0} ms");
+    }
+
+    /// <summary>The fade's first frame: the last open's animation (which holds 1) taken off, clear; shown at once with reduced motion.</summary>
+    internal static void StartFade(UIElement view, bool reduced)
+    {
+        view.BeginAnimation(OpacityProperty, null);
+        view.Opacity = reduced ? 1 : 0;
     }
 
     public void Dismiss(bool giveBack)
@@ -109,5 +119,7 @@ internal sealed class LaunchpadWindow : Window
             Native.SetForegroundWindow(_before);
         _glass?.Hide();
         Hide();
+        // The hidden window keeps its last frame and Windows would show it again on the next open: cleared.
+        Chippi.UI.Controls.RetainedFrame.Clear(_hwnd);
     }
 }

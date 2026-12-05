@@ -75,9 +75,11 @@ internal sealed class DockBackdrop : IDisposable
 
     /// <summary>
     /// Puts the backdrop on <paramref name="bounds"/> (physical pixels, the shelf inside its 1px edge) with
-    /// <paramref name="corner"/> pixel corners, just under <paramref name="dock"/>. An empty rectangle hides it.
+    /// <paramref name="corner"/> pixel corners, just under <paramref name="dock"/>. An empty rectangle hides it. With
+    /// <paramref name="show"/> false a hidden backdrop is only moved and shaped, for <see cref="Reveal"/> to show with its window:
+    /// it never shows a frame before the window it sits under.
     /// </summary>
-    public void Place(nint dock, System.Windows.Rect bounds, double corner)
+    public void Place(nint dock, System.Windows.Rect bounds, double corner, bool show = true)
     {
         if (bounds.IsEmpty || bounds.Width < 2 || bounds.Height < 2)
         {
@@ -90,14 +92,25 @@ internal sealed class DockBackdrop : IDisposable
             return;
         _bounds = rect;
         _corner = corner;
-        Native.SetWindowPos(_source.Handle, dock, rect.Left, rect.Top, rect.Width, rect.Height,
-            Native.SwpNoActivate | Native.SwpNoOwnerZOrder | Native.SwpShowWindow);
+        // The rounded shape first, so the backdrop never shows a square frame.
         if (resized)
         {
             int d = (int)Math.Round(corner * 2);
-            _ = SetWindowRgn(_source.Handle, CreateRoundRectRgn(0, 0, rect.Width + 1, rect.Height + 1, d, d), true);
+            _ = SetWindowRgn(_source.Handle, CreateRoundRectRgn(0, 0, rect.Width + 1, rect.Height + 1, d, d), _shown);
         }
+        bool visible = _shown || show;
+        Native.SetWindowPos(_source.Handle, dock, rect.Left, rect.Top, rect.Width, rect.Height,
+            Native.SwpNoActivate | Native.SwpNoOwnerZOrder | (visible ? Native.SwpShowWindow : 0));
+        _shown = visible;
+    }
+
+    /// <summary>Shows a backdrop placed with show false, once its window shows; nothing when it was never placed or already shows.</summary>
+    public void Reveal()
+    {
+        if (_shown || _bounds.Width < 2)
+            return;
         _shown = true;
+        Native.ShowWindow(_source.Handle, 4); // SW_SHOWNOACTIVATE
     }
 
     /// <summary>Puts the backdrop back just under the dock, where it stays.</summary>

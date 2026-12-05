@@ -111,8 +111,11 @@ internal sealed class MissionControlWindow : Window
         IsOpen = true;
         View.Opened();
         View.Opacity = Motion.IsReduced ? 1 : 0;
+        // The glass is placed while hidden and shown with the window, never before it.
+        new WindowInteropHelper(this).EnsureHandle();
+        _glass?.Place(_hwnd, area.Monitor, 0, show: false);
         Show();
-        _glass?.Place(_hwnd, area.Monitor, 0);
+        _glass?.Reveal();
         // After a hot corner Windows holds the keyboard back: ForegroundRight's one marked tap earns it.
         if (_hwnd != 0 && ForegroundRight.Take(_hwnd))
             Activate();
@@ -192,6 +195,8 @@ internal sealed class MissionControlWindow : Window
             Native.SetForegroundWindow(_before);
         _glass?.Hide();
         Hide();
+        // The hidden window keeps its last frame and Windows would show it again on the next open: cleared.
+        Chippi.UI.Controls.RetainedFrame.Clear(_hwnd);
     }
 
     /// <summary>The desktop picture, small, for the strip's tiles; read again only when Windows' picture changed.</summary>

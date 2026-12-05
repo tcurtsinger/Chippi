@@ -630,7 +630,8 @@ public sealed class ControlCenterView : UserControl
 internal static class Templates
 {
     /// <summary>A button that draws only its content, hit-testable across its box, a little faded while pressed.</summary>
-    public static readonly ControlTemplate Plain = (ControlTemplate)XamlReader.Parse("""
+    /// Sealed when made, so whichever thread uses it first can apply it: tests build panels on threads of their own.
+    public static readonly ControlTemplate Plain = Seal((ControlTemplate)XamlReader.Parse("""
         <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="ButtonBase">
           <Border x:Name="Box" Background="Transparent">
@@ -640,7 +641,13 @@ internal static class Templates
             <Trigger Property="IsPressed" Value="True"><Setter TargetName="Box" Property="Opacity" Value="0.7" /></Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
-        """);
+        """));
+
+    private static ControlTemplate Seal(ControlTemplate template)
+    {
+        template.Seal();
+        return template;
+    }
 
     private static ControlTemplate? _darkPill, _lightPill;
 

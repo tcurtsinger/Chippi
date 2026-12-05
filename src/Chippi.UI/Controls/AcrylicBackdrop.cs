@@ -75,9 +75,10 @@ public sealed class AcrylicBackdrop : IDisposable
 
     /// <summary>
     /// Puts the backdrop on <paramref name="bounds"/> (physical pixels) with <paramref name="corner"/> pixel corners, just
-    /// under <paramref name="above"/>. An empty rectangle hides it.
+    /// under <paramref name="above"/>. An empty rectangle hides it. With <paramref name="show"/> false a hidden backdrop is only
+    /// moved and shaped, for <see cref="Reveal"/> to show with its window: it never shows a frame before the window it sits under.
     /// </summary>
-    public void Place(nint above, System.Windows.Rect bounds, double corner)
+    public void Place(nint above, System.Windows.Rect bounds, double corner, bool show = true)
     {
         if (bounds.IsEmpty || bounds.Width < 2 || bounds.Height < 2)
         {
@@ -91,13 +92,24 @@ public sealed class AcrylicBackdrop : IDisposable
             return;
         _bounds = (left, top, width, height);
         _corner = corner;
-        SetWindowPos(_source.Handle, above, left, top, width, height, 0x0010 | 0x0200 | 0x0040); // NOACTIVATE | NOOWNERZORDER | SHOWWINDOW
+        // The rounded shape first, so the backdrop never shows a square frame.
         if (resized)
         {
             int d = (int)Math.Round(corner * 2);
-            _ = SetWindowRgn(_source.Handle, CreateRoundRectRgn(0, 0, width + 1, height + 1, d, d), true);
+            _ = SetWindowRgn(_source.Handle, CreateRoundRectRgn(0, 0, width + 1, height + 1, d, d), _shown);
         }
+        bool visible = _shown || show;
+        SetWindowPos(_source.Handle, above, left, top, width, height, 0x0010 | 0x0200 | (visible ? 0x0040u : 0)); // NOACTIVATE | NOOWNERZORDER | SHOWWINDOW
+        _shown = visible;
+    }
+
+    /// <summary>Shows a backdrop placed with show false, once its window shows; nothing when it was never placed or already shows.</summary>
+    public void Reveal()
+    {
+        if (_shown || _bounds.Width < 2)
+            return;
         _shown = true;
+        ShowWindow(_source.Handle, 4); // SW_SHOWNOACTIVATE
     }
 
     public void Hide()

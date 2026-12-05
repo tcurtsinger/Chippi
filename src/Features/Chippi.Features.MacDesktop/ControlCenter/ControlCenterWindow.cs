@@ -158,22 +158,42 @@ internal sealed class ControlCenterWindow : Window, ICcSurface
 
     private void ShowNow()
     {
-        _list.Visibility = Visibility.Collapsed;
-        MeasurePanel();
-        Place();
         _before = Native.GetForegroundWindow();
         _panelGlass ??= DockBackdrop.Create(ThemeManager.IsLight);
         _listGlass ??= _panelGlass is null ? null : DockBackdrop.Create(ThemeManager.IsLight);
         var palette = Palette(_panelGlass is not null);
         _panel.SetPalette(palette);
         _list.SetPalette(palette);
+        // The first frame is the unroll's (rolled up, or whole with reduced motion), set while hidden, with the glass placed but hidden and
+        // shown with the window (Travis, 2026-12-04: it flashed whole before it unrolled).
+        new WindowInteropHelper(this).EnsureHandle();
+        PrepareFirstFrame();
         Show();
+        _panelGlass?.Reveal();
         if (_hwnd != 0 && ForegroundRight.Take(_hwnd))
             Activate();
         Keyboard.Focus(_panel);
         StartWatch();
         Unroll();
     }
+
+    /// <summary>
+    /// The first frame, before the window shows: the panel measured and placed with its list closed, rolled up (whole with reduced motion), its glass
+    /// placed but hidden.
+    /// </summary>
+    internal void PrepareFirstFrame(bool? reduced = null)
+    {
+        _list.Visibility = Visibility.Collapsed;
+        MeasurePanel();
+        Place();
+        Reveal(reduced ?? Motion.IsReduced ? 1 : 0, showGlass: false);
+    }
+
+    /// <summary>The display's work area (physical pixels) and scale the next open lays out for (tests; an open sets them from its display).</summary>
+    internal void UseArea(Rect work, double scale) => (_work, _scale) = (work, scale);
+
+    /// <summary>The panel's clip now (tests: the first frame before it shows); null when the whole panel shows.</summary>
+    internal Geometry? PanelClip => _panel.Clip;
 
     private void MeasurePanel()
     {
@@ -231,11 +251,11 @@ internal sealed class ControlCenterWindow : Window, ICcSurface
             CompositionTarget.Rendering -= OnFrame;
     }
 
-    private void Reveal(double shown)
+    private void Reveal(double shown, bool showGlass = true)
     {
         double height = _panelRect.Height / _scale;
         _panel.Clip = shown >= 1 ? null : new RectangleGeometry(new Rect(0, 0, CcPlacement.Width, Math.Max(0.5, height * shown)), 20, 20);
-        _panelGlass?.Place(_hwnd, new Rect(_panelRect.Left, _panelRect.Top, _panelRect.Width, Math.Max(2, _panelRect.Height * shown)), 20 * _scale);
+        _panelGlass?.Place(_hwnd, new Rect(_panelRect.Left, _panelRect.Top, _panelRect.Width, Math.Max(2, _panelRect.Height * shown)), 20 * _scale, showGlass);
     }
 
     private async Task OpenListAsync(string id)
@@ -333,6 +353,8 @@ internal sealed class ControlCenterWindow : Window, ICcSurface
             && Native.GetForegroundWindow() == _hwnd)
             ForegroundRight.Take(before);
         base.Hide();
+        // The hidden window keeps its last frame and Windows would show it again on the next open: cleared.
+        Chippi.UI.Controls.RetainedFrame.Clear(_hwnd);
         Shut?.Invoke();
     }
 }

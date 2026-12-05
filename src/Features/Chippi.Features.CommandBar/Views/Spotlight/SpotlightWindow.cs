@@ -112,7 +112,13 @@ internal sealed class SpotlightWindow : Window
         IsOpen = true;
         View.Open(text);
         Place();
+        // The first frame is the pop's (clear and a little small; whole with reduced motion), set while hidden, with the glass placed but
+        // hidden and shown with the window (the last open's fade held the view at 1, so a reopen showed it whole for a frame).
+        StartPop(View, Motion.IsReduced);
+        new WindowInteropHelper(this).EnsureHandle();
+        _glass?.Place(_hwnd, FrameRect(), SpotlightView.Radius * _scale, show: false);
         Show();
+        _glass?.Reveal();
         if (_hwnd != 0 && ForegroundRight.Take(_hwnd))
             Activate();
         View.Field.Focus();
@@ -158,18 +164,26 @@ internal sealed class SpotlightWindow : Window
         _glass?.Place(_hwnd, FrameRect(), SpotlightView.Radius * _scale);
     }
 
+    /// <summary>The pop's first frame, before the window shows: the last fade taken off, clear and at 97% (whole with reduced motion).</summary>
+    internal static void StartPop(UIElement view, bool reduced)
+    {
+        view.BeginAnimation(OpacityProperty, null);
+        if (reduced)
+        {
+            view.Opacity = 1;
+            view.RenderTransform = Transform.Identity;
+            return;
+        }
+        view.Opacity = 0;
+        view.RenderTransformOrigin = new Point(0.5, 0.2);
+        view.RenderTransform = new ScaleTransform(0.97, 0.97);
+    }
+
     private void Pop()
     {
         PlaceGlass();
-        if (Motion.IsReduced)
-        {
-            View.Opacity = 1;
-            View.RenderTransform = Transform.Identity;
+        if (Motion.IsReduced || View.RenderTransform is not ScaleTransform scale)
             return;
-        }
-        var scale = new ScaleTransform(0.97, 0.97);
-        View.RenderTransformOrigin = new Point(0.5, 0.2);
-        View.RenderTransform = scale;
         var duration = TimeSpan.FromMilliseconds(PopMs);
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         View.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = ease });
@@ -213,6 +227,8 @@ internal sealed class SpotlightWindow : Window
             SetForegroundWindow(_before);
         _glass?.Hide();
         Hide();
+        // The hidden window keeps its last frame and Windows would show it again on the next open: cleared.
+        RetainedFrame.Clear(_hwnd);
         Target = null;
     }
 

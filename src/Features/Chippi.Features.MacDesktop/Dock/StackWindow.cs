@@ -59,8 +59,8 @@ internal sealed class StackWindow : Window
         SourceInitialized += (_, _) => _hwnd = Native.MakeNoActivate(this);
         ContentRendered += (_, _) =>
         {
-            Place();
-            Rise();
+            // Placed before it showed; this only corrects a size the first layout changed.
+            Place(new Size(ActualWidth, ActualHeight));
             _pressedBefore = Pressing();
             _watch.Start();
         };
@@ -71,9 +71,18 @@ internal sealed class StackWindow : Window
         };
     }
 
+    /// <summary>
+    /// Shows the stack already in place over its tile and at the rise's first frame: the card is measured and the hidden window placed
+    /// first, so Windows never draws it where it puts a new window (Travis, 2026-12-04: a flash mid-screen before it opened in place).
+    /// </summary>
     public new void Show()
     {
+        Card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle(); // SourceInitialized sets _hwnd, hidden
+        Place(Card.DesiredSize);
+        StartRise();
         base.Show();
+        Rise();
         // The keyboard, for Esc; another app coming forward closes it as it closes a menu.
         MenuFocus.Shared.Hold(_holder, Native.Cursor(), () => Dispatcher.BeginInvoke(Close));
     }
@@ -144,24 +153,57 @@ internal sealed class StackWindow : Window
 
     private static bool Pressing() => (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0;
 
-    /// <summary>Above the tile (beside it on a side dock), 12 clear of it, inside the display.</summary>
-    private void Place()
+    private Rect _placed;
+
+    /// <summary>Places the window, <paramref name="size"/> in DIPs, over the tile; nothing when it's already there.</summary>
+    private void Place(Size size)
     {
-        if (_hwnd == 0)
+        if (_hwnd == 0 || size.Width <= 0 || size.Height <= 0)
             return;
-        double width = ActualWidth * _scale, height = ActualHeight * _scale, room = ShadowRoom * _scale, gap = Gap * _scale;
-        var bounds = _edge switch
-        {
-            DockEdge.Left => new Rect(_anchor.X + gap - room, _anchor.Y - height / 2, width, height),
-            DockEdge.Right => new Rect(_anchor.X - width - gap + room, _anchor.Y - height / 2, width, height),
-            _ => new Rect(_anchor.X - width / 2, _anchor.Y - height - gap + room, width, height),
-        };
-        if (Native.Area(Native.MonitorFromPoint(new Native.Point { X = (int)_anchor.X, Y = (int)_anchor.Y }, Native.MonitorDefaultToNearest)) is { } m)
-        {
-            bounds.X = Math.Clamp(bounds.X, m.Monitor.Left - room, Math.Max(m.Monitor.Left - room, m.Monitor.Right - width + room));
-            bounds.Y = Math.Clamp(bounds.Y, m.Monitor.Top - room, Math.Max(m.Monitor.Top - room, m.Monitor.Bottom - height + room));
-        }
+        var monitor = Native.Area(Native.MonitorFromPoint(new Native.Point { X = (int)_anchor.X, Y = (int)_anchor.Y }, Native.MonitorDefaultToNearest))?.Monitor;
+        var bounds = Bounds(size, _anchor, _edge, _scale, monitor);
+        if (bounds == _placed)
+            return;
+        _placed = bounds;
         Native.Place(_hwnd, bounds);
+    }
+
+    /// <summary>
+    /// Where the window goes, in physical pixels: above the tile (beside it on a side dock), 12 clear of it, inside the display. <paramref name="size"/>
+    /// is the window's in DIPs, its shadow room included. Pure, so the tests check it.
+    /// </summary>
+    internal static Rect Bounds(Size size, Point anchor, DockEdge edge, double scale, Rect? monitor)
+    {
+        double width = size.Width * scale, height = size.Height * scale, room = ShadowRoom * scale, gap = Gap * scale;
+        var bounds = edge switch
+        {
+            DockEdge.Left => new Rect(anchor.X + gap - room, anchor.Y - height / 2, width, height),
+            DockEdge.Right => new Rect(anchor.X - width - gap + room, anchor.Y - height / 2, width, height),
+            _ => new Rect(anchor.X - width / 2, anchor.Y - height - gap + room, width, height),
+        };
+        if (monitor is { } m)
+        {
+            bounds.X = Math.Clamp(bounds.X, m.Left - room, Math.Max(m.Left - room, m.Right - width + room));
+            bounds.Y = Math.Clamp(bounds.Y, m.Top - room, Math.Max(m.Top - room, m.Bottom - height + room));
+        }
+        return bounds;
+    }
+
+    /// <summary>The rise's offset and the card's opacity now (tests: the first frame before it shows).</summary>
+    internal (double X, double Y, double Opacity) FirstFrame => (_rise.X, _rise.Y, Card.Opacity);
+
+    private double RiseFrom => _edge switch { DockEdge.Left => -8, DockEdge.Right => 8, _ => 8 };
+
+    /// <summary>The rise's first frame, set before the window shows: 8 off and clear; nothing with reduced motion.</summary>
+    internal void StartRise()
+    {
+        if (Motion.IsReduced)
+            return;
+        if (_edge == DockEdge.Bottom)
+            _rise.Y = RiseFrom;
+        else
+            _rise.X = RiseFrom;
+        Card.Opacity = 0;
     }
 
     /// <summary>The mock's rise: 8 up and in over 220 ms; at once with reduced motion.</summary>
@@ -170,7 +212,7 @@ internal sealed class StackWindow : Window
         if (Motion.IsReduced)
             return;
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        double from = _edge switch { DockEdge.Left => -8, DockEdge.Right => 8, _ => 8 };
+        double from = RiseFrom;
         var duration = TimeSpan.FromMilliseconds(220);
         if (_edge == DockEdge.Bottom)
             _rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(from, 0, duration) { EasingFunction = ease });
