@@ -149,7 +149,13 @@ public sealed class LaunchpadTests
 
     internal sealed class Ui : Chippi.Core.Modules.IModuleUi
     {
-        public Chippi.Core.Modules.IIslandTile AddIslandTile(Chippi.Core.Modules.IslandTileSpec spec) => throw new NotSupportedException();
+        public List<Chippi.Core.Modules.IslandTileSpec> Tiles { get; } = [];
+
+        public Chippi.Core.Modules.IIslandTile AddIslandTile(Chippi.Core.Modules.IslandTileSpec spec)
+        {
+            Tiles.Add(spec); // the Assistant's notch page
+            return new Chippi.Core.Modules.IslandTileContribution(MacDesktopModule.Id, spec);
+        }
         public void SetSettingsPage(Func<string?, object> createView) { }
     }
 

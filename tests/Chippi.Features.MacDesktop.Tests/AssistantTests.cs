@@ -376,3 +376,159 @@ public sealed class AssistantTests
         }
     }
 }
+
+/// <summary>Tap or hold from the shortcut's press and the hub's release, on a held timer: no keys, no time.</summary>
+public sealed class AssistantTriggerTests
+{
+    private sealed class Fixture
+    {
+        public List<string> Did { get; } = [];
+        public Action? Due { get; private set; }
+        public TimeSpan? Delay { get; private set; }
+        public Chippi.Features.MacDesktop.Assistant.AssistantRelease Input { get; }
+        public Chippi.Features.MacDesktop.Assistant.AssistantTrigger Trigger { get; }
+        public List<long> Releases { get; } = [];
+
+        public Fixture()
+        {
+            Input = new(Releases.Add);
+            Input.Configure(new Chippi.Core.Shortcuts.KeyShortcut(Chippi.Core.Shortcuts.ShortcutModifiers.Control | Chippi.Core.Shortcuts.ShortcutModifiers.Alt, 0x41));
+            Trigger = new(() => Input.Current, (delay, due) => { Delay = delay; Due = due; return new Off(() => Due = null); },
+                () => Did.Add("tap"), () => Did.Add("hold"), () => Did.Add("release"));
+        }
+
+        public void Key(uint vk, bool down) => Assert.False(Input.Key(new(vk, 0, down, false, false, false, 0)));
+
+        public void Press()
+        {
+            Key(0xA2, true);
+            Key(0xA4, true);
+            Key(0x41, true);
+        }
+
+        public void ReleaseKey()
+        {
+            Key(0x41, false);
+            foreach (long press in Releases.ToArray())
+                Trigger.Released(press);
+            Releases.Clear();
+        }
+
+        public void Fire() => Due?.Invoke();
+    }
+
+    private sealed class Off(Action off) : IDisposable
+    {
+        public void Dispose() => off();
+    }
+
+    [Fact]
+    public void A_quick_tap_opens_typing()
+    {
+        var f = new Fixture();
+        f.Press();
+        f.Trigger.Pressed();
+        Assert.Equal(Chippi.Features.MacDesktop.Assistant.AssistantRules.TapLimit, f.Delay);
+        f.ReleaseKey();
+        f.Fire(); // the timer was stopped
+        Assert.Equal(["tap"], f.Did);
+    }
+
+    [Fact]
+    public void A_tap_already_let_go_when_the_press_arrives_opens_typing()
+    {
+        var f = new Fixture();
+        f.Press();
+        f.Key(0x41, false);
+        f.Trigger.Pressed();
+        Assert.Equal(["tap"], f.Did);
+    }
+
+    [Fact]
+    public void A_hold_listens_and_its_release_sends()
+    {
+        var f = new Fixture();
+        f.Press();
+        f.Trigger.Pressed();
+        f.Fire();
+        Assert.Equal(["hold"], f.Did);
+        f.Key(0xA4, false); // a required modifier up ends the hold too
+        foreach (long press in f.Releases)
+            f.Trigger.Released(press);
+        Assert.Equal(["hold", "release"], f.Did);
+    }
+
+    [Fact]
+    public void An_older_release_never_ends_a_newer_hold_and_a_closed_notch_ignores_the_release()
+    {
+        var f = new Fixture();
+        f.Press();
+        f.Trigger.Pressed();
+        f.Fire();
+        f.Trigger.Released(1); // a stale press
+        Assert.Equal(["hold"], f.Did);
+        f.Trigger.Reset(); // Esc closed the notch
+        f.ReleaseKey();
+        Assert.Equal(["hold"], f.Did);
+    }
+}
+
+/// <summary>The module's Assistant: its notch page, its command, and its shortcut and release watch held only while the shell is on.</summary>
+public sealed class ShellAssistantTests
+{
+    private sealed class Hub : Chippi.Core.Input.IInputHub
+    {
+        public List<Chippi.Core.Input.IInputFilter> Filters { get; } = [];
+        public bool Paused => false;
+        public bool FullscreenInFront => false;
+        public event Action? PauseChanged { add { } remove { } }
+
+        public Chippi.Core.Input.IInputRegistration Add(Chippi.Core.Input.IInputFilter filter)
+        {
+            Filters.Add(filter);
+            return new Registration(() => Filters.Remove(filter));
+        }
+
+        private sealed class Registration(Action off) : Chippi.Core.Input.IInputRegistration
+        {
+            public void Refresh() { }
+            public void HoldModifiers(uint heldBy, ReadOnlySpan<ushort> modifiers) { }
+            public void Mask() { }
+            public void Dispose() => off();
+        }
+    }
+
+    [Fact]
+    public void The_shortcut_and_its_release_watch_follow_the_shell_and_the_page_is_reachable_by_key() => IconStyleTests.OnSta(() =>
+    {
+        var keys = new Chippi.Core.Shortcuts.KeyShortcut(Chippi.Core.Shortcuts.ShortcutModifiers.Control | Chippi.Core.Shortcuts.ShortcutModifiers.Alt, 0x4B);
+        var registrar = new LaunchpadTests.Registrar();
+        var hub = new Hub();
+        var ui = new LaunchpadTests.Ui();
+        var settings = new LaunchpadTests.MemorySettings { Value = new MacDesktopSettings { Style = DesktopStyle.Windows, MenuBar = false, Dock = false, AssistantShortcut = keys, ForceQuitShortcut = null } };
+        var module = new MacDesktopModule(canTakeTaskbar: () => false);
+        module.StartAsync(new ModuleContext(MacDesktopModule.Id, settings, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+            new Chippi.Core.Island.IslandActivityHub().CreatePublisher(MacDesktopModule.Id), ui)
+        { Shortcuts = new Chippi.Core.Shortcuts.ShortcutService(registrar), Input = hub }, default).GetAwaiter().GetResult();
+        try
+        {
+            var tile = Assert.Single(ui.Tiles, t => t.Key == ShellAssistant.Tile);
+            Assert.False(tile.OnHome);
+            Assert.True(tile.TakesKeyboard);
+            Assert.Null(module.AssistantHost!.Held);
+            Assert.Empty(hub.Filters);
+            Assert.Empty(module.AssistantVoices()); // a dev profile never reads Windows' voices
+
+            module.ApplyAsync(settings.Value with { Style = DesktopStyle.MacStyle }).GetAwaiter().GetResult();
+            Assert.Equal(keys, module.AssistantHost.Held);
+            Assert.IsType<AssistantRelease>(Assert.Single(hub.Filters));
+
+            module.ApplyAsync(settings.Value with { Style = DesktopStyle.Windows }).GetAwaiter().GetResult();
+            Assert.Null(module.AssistantHost.Held);
+            Assert.Empty(hub.Filters);
+            Assert.Equal(keys, settings.Value.AssistantShortcut); // still saved
+        }
+        finally { module.StopAsync(default).GetAwaiter().GetResult(); }
+        Assert.Empty(hub.Filters);
+    });
+}

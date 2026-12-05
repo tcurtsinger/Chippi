@@ -63,6 +63,12 @@ internal sealed class MacShell(ModuleContext context, IslandActivityHub? activit
     /// <summary>Opens Mission Control on the pointer's display (the Desktop menu); set by the module.</summary>
     public Action MissionControl { get; set; } = () => { };
 
+    /// <summary>Ask Chippi (the Chippi menu): the Assistant's notch for typing; null while it isn't there.</summary>
+    public Action? Ask { get; set; }
+
+    /// <summary>The Assistant's shortcut as the menu's hint, or null.</summary>
+    public Func<string?> AskKeys { get; set; } = () => null;
+
     /// <summary>Opens Force Quit (the Chippi menu).</summary>
     public Action ForceQuit { get; set; } = () => { };
 
