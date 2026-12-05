@@ -63,7 +63,7 @@ public sealed class KeysTests
         Assert.Equal("12 ×", pad.Line);
         Assert.Equal("AC", pad.ClearLabel);
         Run("7", pad);
-        Assert.Null(pad.Lit);
+        Assert.Equal("×", pad.Lit); // lit until the next operator or =, as the mock's Typing
         Assert.Equal("7", pad.Display);
         Assert.Equal("12 ×", pad.Line);
         Assert.Equal("C", pad.ClearLabel);
@@ -188,6 +188,28 @@ public sealed class KeysTests
         Run("+1=", pad);
         Assert.Equal("10", pad.Display);
         Assert.Equal("3² + 1", pad.Line);
+    }
+
+    [Fact]
+    public void A_function_on_a_closed_bracket_takes_its_place()
+    {
+        var pad = Run("2*(3+4)");
+        Assert.Equal("7", pad.Display);
+        pad.Press(CalcKey.Square);
+        Assert.Equal("49", pad.Display);
+        Assert.Equal("2 × (3 + 4)²", pad.Line);
+        Run("=", pad);
+        Assert.Equal("98", pad.Display); // the × before the bracket survives
+        Assert.Equal("2 × (3 + 4)²", pad.Line);
+
+        pad = Run("(2+3)");
+        pad.Press(CalcKey.Square);
+        Assert.Equal("25", Run("=", pad).Display);
+        pad = Run("(2+3)");
+        pad.Press(CalcKey.Sqrt);
+        Run("+1=", pad);
+        Assert.Equal(Math.Sqrt(5) + 1, pad.Value!.Value, 9);
+        Assert.Equal("√(2 + 3) + 1", pad.Line);
     }
 
     [Fact]

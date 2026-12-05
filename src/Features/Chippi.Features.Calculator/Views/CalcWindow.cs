@@ -25,17 +25,16 @@ internal sealed class CalcWindow : Window
     private const int WM_COMMAND = 0x111;
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20, DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWA_SYSTEMBACKDROP_TYPE = 38;
     private const int DWMWCP_ROUND = 2, DWMSBT_TRANSIENTWINDOW = 3;
-    private const uint MF_STRING = 0, MF_POPUP = 0x10, MF_SEPARATOR = 0x800, MF_BYCOMMAND = 0, MF_CHECKED = 0x8, MF_UNCHECKED = 0;
 
     /// <summary>The menu's command ids.</summary>
-    internal const int Basic = 1, Scientific = 2, Convert = 3, History = 4, Copy = 10, Paste = 11;
+    internal const int Basic = CalcMenu.Basic, Scientific = CalcMenu.Scientific, Convert = CalcMenu.Convert, History = CalcMenu.History, Copy = CalcMenu.Copy, Paste = CalcMenu.Paste;
 
     private readonly CalcKeys _pad;
     private readonly IClipboardHub? _clipboard;
     private readonly Action<CalculatorSettings> _save;
     private CalcView _view = null!;
     private CalculatorSettings _settings;
-    private nint _handle, _menu, _viewMenu;
+    private nint _handle, _menu;
     private bool _glass, _light;
 
     public CalcWindow(CalcKeys pad, CalculatorSettings settings, IClipboardHub? clipboard, Action<CalculatorSettings> save)
@@ -151,31 +150,19 @@ internal sealed class CalcWindow : Window
     // Edit and View, as a classic menu the bar reads; the window has no menu bar of its own to draw it in (WindowChrome).
     private void AddMenu()
     {
-        _menu = CreateMenu();
-        nint edit = CreatePopupMenu();
-        AppendMenu(edit, MF_STRING, Copy, "&Copy\tCtrl+C");
-        AppendMenu(edit, MF_STRING, Paste, "&Paste\tCtrl+V");
-        _viewMenu = CreatePopupMenu();
-        AppendMenu(_viewMenu, MF_STRING, Basic, "&Basic\tCtrl+1");
-        AppendMenu(_viewMenu, MF_STRING, Scientific, "&Scientific\tCtrl+2");
-        AppendMenu(_viewMenu, MF_STRING, Convert, "&Convert\tCtrl+3");
-        AppendMenu(_viewMenu, MF_SEPARATOR, 0, null);
-        AppendMenu(_viewMenu, MF_STRING, History, "Show &history\tCtrl+T");
-        AppendMenu(_menu, MF_POPUP, (nuint)edit, "&Edit");
-        AppendMenu(_menu, MF_POPUP, (nuint)_viewMenu, "&View");
+        _menu = CalcMenu.Create(_settings);
         if (!SetMenu(_handle, _menu))
+        {
             Log.Warn("Calculator: the menu wasn't set");
-        Check();
+            CalcMenu.Destroy(_menu);
+            _menu = 0;
+        }
     }
 
     private void Check()
     {
-        if (_viewMenu == 0)
-            return;
-        CheckMenuItem(_viewMenu, Basic, MF_BYCOMMAND | (_settings.View == CalcMode.Basic ? MF_CHECKED : MF_UNCHECKED));
-        CheckMenuItem(_viewMenu, Scientific, MF_BYCOMMAND | (_settings.View == CalcMode.Scientific ? MF_CHECKED : MF_UNCHECKED));
-        CheckMenuItem(_viewMenu, Convert, MF_BYCOMMAND | (_settings.View == CalcMode.Convert ? MF_CHECKED : MF_UNCHECKED));
-        CheckMenuItem(_viewMenu, History, MF_BYCOMMAND | (_settings.History ? MF_CHECKED : MF_UNCHECKED));
+        if (_menu != 0)
+            CalcMenu.Check(_menu, _settings);
     }
 
     /// <summary>A menu command, from the bar (WM_COMMAND) or the tests.</summary>
@@ -261,19 +248,6 @@ internal sealed class CalcWindow : Window
     private static extern int DwmExtendFrameIntoClientArea(nint window, ref Margins margins);
 
     [DllImport("user32.dll")]
-    private static extern nint CreateMenu();
-
-    [DllImport("user32.dll")]
-    private static extern nint CreatePopupMenu();
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool AppendMenu(nint menu, uint flags, nuint id, string? text);
-
-    [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetMenu(nint window, nint menu);
-
-    [DllImport("user32.dll")]
-    private static extern uint CheckMenuItem(nint menu, uint id, uint check);
 }

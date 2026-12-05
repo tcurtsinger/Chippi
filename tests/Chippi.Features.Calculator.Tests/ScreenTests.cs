@@ -79,10 +79,11 @@ public sealed class ScreenTests
         Assert.Equal("12 ×", view.LineText);
         Assert.Equal("AC", view.KeyOf(CalcKey.Clear).Label);
         Type(view, "7");
-        Assert.False(view.KeyOf(CalcKey.Multiply).Lit);
+        Assert.True(view.KeyOf(CalcKey.Multiply).Lit); // until the next operator or =
         Assert.True(view.KeyOf(CalcKey.D7).Down); // the keyboard's key flashes its key
         Assert.Equal("C", view.KeyOf(CalcKey.Clear).Label);
         Type(view, "\n");
+        Assert.False(view.KeyOf(CalcKey.Multiply).Lit);
         Assert.Equal("84", view.Answer);
         Assert.Equal(CalcDisplay.LargestType, view.AnswerSize);
         Assert.False(view.MaximizeButton.IsEnabled);

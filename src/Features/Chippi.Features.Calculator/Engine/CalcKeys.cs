@@ -38,7 +38,9 @@ public sealed class CalcKeys
     private readonly Func<double> _random;
     private readonly StringBuilder _expr = new();
     private readonly StringBuilder _line = new();
-    private readonly Stack<(int Expr, int Term)> _brackets = new();
+    private readonly Stack<(int Expr, int Term, int Line)> _brackets = new();
+    // The bracket just closed, while nothing has followed it: a function key works on it (where it starts and ends, in the sum and the line).
+    private (int Expr, int Line, int ExprEnd, int LineEnd)? _group;
     private readonly List<CalcSum> _history = [];
     private int _levelStart;
     private int _termStart;
@@ -242,8 +244,7 @@ public sealed class CalcKeys
                 typed = typed switch { "0" => c.ToString(), "-0" => "-" + c, _ => typed + c };
                 break;
         }
-        _entry = Typing(typed);
-        Lit = null;
+        _entry = Typing(typed); // the operator stays lit while its number is typed
     }
 
     private void Backspace()
@@ -330,7 +331,7 @@ public sealed class CalcKeys
             _expr.Append(" * ");
             _line.Append(" ×");
         }
-        _brackets.Push((_levelStart, _termStart));
+        _brackets.Push((_levelStart, _termStart, _line.Length));
         _expr.Append('(');
         _line.Append(_line.Length == 0 || _line[^1] == '(' ? "(" : " (");
         _levelStart = _termStart = _expr.Length;
@@ -346,18 +347,20 @@ public sealed class CalcKeys
         else if (Lit is not null || _expr.Length == _levelStart)
             Commit(Number(_last));
         int start = _levelStart;
-        CloseOne();
+        int line = CloseOne();
+        _group = (start - 1, line, _expr.Length, _line.Length);
         // The display shows the bracket's own answer.
         if (Chippi.Core.Calculation.Calculator.Evaluate(_expr.ToString(start - 1, _expr.Length - start + 1), Angles) is { } value && double.IsFinite(value))
             _last = value;
         Lit = null;
     }
 
-    private void CloseOne()
+    private int CloseOne()
     {
         _expr.Append(')');
         _line.Append(')');
-        (_levelStart, _termStart) = _brackets.Pop();
+        (_levelStart, _termStart, int line) = _brackets.Pop();
+        return line;
     }
 
     private void Trig(string name)
@@ -371,6 +374,14 @@ public sealed class CalcKeys
     private void Apply(string engine, string shown)
     {
         var target = _entry ?? Number(_last);
+        if (_entry is null && !_done && _group is { } g && g.ExprEnd == _expr.Length && g.LineEnd == _line.Length)
+        {
+            // "2 × (3 + 4) x²": the function takes the bracket's place in the sum, not a second number beside it.
+            target = new Entry(_expr.ToString(g.Expr, _expr.Length - g.Expr), _line.ToString(g.Line, _line.Length - g.Line).TrimStart(), _last, null);
+            _expr.Length = g.Expr;
+            _line.Length = g.Line;
+        }
+        _group = null;
         if (_done)
             Start();
         if (target.Typed is not null)
@@ -385,7 +396,6 @@ public sealed class CalcKeys
             return;
         }
         _entry = new Entry("(" + expr + ")", string.Format(CultureInfo.InvariantCulture, shown, target.Shown), v, null);
-        Lit = null;
     }
 
     private void Put(Entry entry)
@@ -393,7 +403,6 @@ public sealed class CalcKeys
         if (_done)
             Start();
         _entry = entry;
-        Lit = null;
     }
 
     private void Commit(Entry entry)
@@ -435,6 +444,7 @@ public sealed class CalcKeys
         _expr.Clear();
         _line.Clear();
         _brackets.Clear();
+        _group = null;
         _levelStart = _termStart = 0;
         _done = false;
     }

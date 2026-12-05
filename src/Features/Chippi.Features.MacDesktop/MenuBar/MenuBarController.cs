@@ -354,8 +354,11 @@ internal sealed class MenuBarController : IDisposable
         return entries.Count == 0 ? items : [.. items, BarMenuItem.Separator, .. entries];
     }
 
-    private static IReadOnlyList<BarMenuItem> Entries(nint window, nint subMenu, int position) =>
-        AppMenus.Open(window, subMenu, position).Select(entry => entry.Separator ? BarMenuItem.Separator
+    private static IReadOnlyList<BarMenuItem> Entries(nint window, nint subMenu, int position) => Rows(window, AppMenus.Open(window, subMenu, position));
+
+    /// <summary>An app's menu entries as the bar's rows: its words, shortcut, tick and greying, each running in the app.</summary>
+    internal static IReadOnlyList<BarMenuItem> Rows(nint window, IReadOnlyList<AppMenuEntry> entries) =>
+        entries.Select(entry => entry.Separator ? BarMenuItem.Separator
             : entry.SubMenu != 0 ? new BarMenuItem(entry.Text) { Enabled = entry.Enabled, Children = () => Entries(window, entry.SubMenu, entry.Position) }
             : new BarMenuItem(entry.Text)
             {
