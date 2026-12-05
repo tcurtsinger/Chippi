@@ -98,8 +98,11 @@ public sealed class ScreenTests
         var host = Build(ClockTab.World);
         var texts = Texts(host.View);
         Assert.Contains("Today, this PC", texts);
+        Assert.Contains("Denver", texts); // this PC's card is named for the engine's zone, whatever zone the test machine is in
+        Assert.Contains("Today, +2 h", texts); // New York, against Denver
         Assert.Contains("Tomorrow, +16 h", texts); // Tokyo
         Assert.Contains("Today, −3 h", texts); // Honolulu
+        Assert.Equal("Chicago", ClockView.HereName(TimeZoneInfo.FindSystemTimeZoneById("Central Standard Time")));
         host.View.MoveCity(MockCities[2], 0);
         Settle(host.View);
         Assert.Equal("Tokyo", Walk<Border>(host.View).Select(b => b.Tag).OfType<City>().First().Name);
@@ -317,12 +320,7 @@ public sealed class ScreenTests
             t2.Advance(TimeSpan.FromSeconds(192));
             running.View.Build();
             Shoot(running.View, Path.Combine(output, $"clock-timers-running-{theme}.png"));
-            var page = new RingingView(_ => { }, _ => { }) { Width = 420 };
-            page.Show(new Ringing(Guid.NewGuid(), true, "6:30 AM", "Wake up", true, ClockSounds.Default, DateTimeOffset.Now));
-            ShootPage(page, Path.Combine(output, $"clock-ringing-alarm.png"));
-            page = new RingingView(_ => { }, _ => { }) { Width = 420 };
-            page.Show(new Ringing(Guid.NewGuid(), false, "", "Tea", false, ClockSounds.Default, DateTimeOffset.Now));
-            ShootPage(page, Path.Combine(output, $"clock-ringing-timer.png"));
+            // The ringing page in the notch is composed with the notch's own band and rail in Chippi.Notifications.Tests (ClockNotchTests).
         }
         if (!string.IsNullOrWhiteSpace(timings))
         {
@@ -367,14 +365,6 @@ public sealed class ScreenTests
         var wallpaper = new LinearGradientBrush(Light ? Color.FromRgb(0x9C, 0xB8, 0xE8) : Color.FromRgb(0x2B, 0x2D, 0x5C), Light ? Color.FromRgb(0xF0, 0xC8, 0xD8) : Color.FromRgb(0x5A, 0x2A, 0x4A), 35);
         var stage = new Grid { Width = view.Width + 80, Height = view.Height + 80, Background = wallpaper };
         stage.Children.Add(clip);
-        Save(stage, path);
-    }
-
-    private static void ShootPage(FrameworkElement page, string path)
-    {
-        var notch = new Border { Width = 420, CornerRadius = new CornerRadius(0, 0, 22, 22), Background = Brushes.Black, ClipToBounds = true, Child = page, VerticalAlignment = VerticalAlignment.Top };
-        var stage = new Grid { Width = 560, Height = 120, Background = new SolidColorBrush(Color.FromRgb(0x2B, 0x2D, 0x5C)) };
-        stage.Children.Add(notch);
         Save(stage, path);
     }
 

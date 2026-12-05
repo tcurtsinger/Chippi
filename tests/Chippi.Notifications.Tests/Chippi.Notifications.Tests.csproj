@@ -12,5 +12,7 @@
     <PackageReference Include="xunit.runner.visualstudio" />
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Chippi.App/Chippi.App.csproj" />
+    <!-- Clock in the notch, composed from the real parts offscreen (ClockNotchTests). -->
+    <Compile Include="../Chippi.Island.Tests/WpfTestThread.cs" Link="WpfTestThread.cs" />
   </ItemGroup>
 </Project>

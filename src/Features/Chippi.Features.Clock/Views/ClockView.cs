@@ -209,12 +209,13 @@ internal sealed class ClockView : Grid
 
     // ---------- World clock ----------
 
-    internal static string HereName()
+    /// <summary>This PC's card's name, from the engine's zone (the one its times use): "Denver" for America/Denver.</summary>
+    internal static string HereName(TimeZoneInfo zone)
     {
-        string id = TimeZoneInfo.Local.Id;
+        string id = zone.Id;
         if (!id.Contains('/') && TimeZoneInfo.TryConvertWindowsIdToIanaId(id, out var iana))
             id = iana;
-        return id.Contains('/') ? id[(id.LastIndexOf('/') + 1)..].Replace('_', ' ') : TimeZoneInfo.Local.StandardName;
+        return id.Contains('/') ? id[(id.LastIndexOf('/') + 1)..].Replace('_', ' ') : zone.StandardName;
     }
 
     private UIElement World()
@@ -231,7 +232,7 @@ internal sealed class ClockView : Grid
     {
         var zone = city is null ? _engine.Zone : WorldTime.Zone(city.Zone) ?? _engine.Zone;
         var face = new Face(130) { HorizontalAlignment = HorizontalAlignment.Center };
-        var name = ClockParts.Text(city?.Name ?? HereName(), 15, _palette.Text, FontWeights.SemiBold);
+        var name = ClockParts.Text(city?.Name ?? HereName(_engine.Zone), 15, _palette.Text, FontWeights.SemiBold);
         name.HorizontalAlignment = HorizontalAlignment.Center;
         name.Margin = new Thickness(0, 10, 0, 0);
         var label = ClockParts.Text("", 12, _palette.Text2);

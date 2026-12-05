@@ -112,6 +112,56 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public void A_snoozed_one_off_alarm_rings_again_at_its_snooze_even_after_a_restart_then_stays_off()
+    {
+        var (engine, time, said, rang) = Make();
+        var alarm = new Alarm(Guid.NewGuid(), 6, 30) { Label = "Flight" };
+        engine.SaveAlarm(alarm);
+        engine.Check();
+        time.Advance(TimeSpan.FromMinutes(30));
+        engine.Check();
+        engine.Snooze(Assert.Single(rang).Id);
+        Assert.False(engine.State.Alarms[0].On); // a one-off turns off at its first ring
+        Assert.Equal(time.Utc + ClockEngine.SnoozeFor, engine.NextDue());
+        var saved = engine.State;
+        var (later, _, laterSaid, laterRang) = Make(saved, time);
+        later.Check();
+        Assert.Empty(laterRang);
+        Assert.Equal(time.Utc + ClockEngine.SnoozeFor, later.NextDue());
+        time.Advance(ClockEngine.SnoozeFor);
+        later.Check();
+        Assert.Equal("Flight", Assert.Single(laterRang).Label);
+        later.Stop(alarm.Id);
+        time.Advance(TimeSpan.FromDays(2));
+        later.Check();
+        Assert.Single(laterRang);
+        Assert.False(later.State.Alarms[0].On);
+        Assert.Null(later.NextDue());
+        Assert.Empty(said);
+        Assert.Empty(laterSaid);
+    }
+
+    [Fact]
+    public void A_missed_day_is_announced_and_todays_alarm_still_rings_on_time()
+    {
+        // Quit Monday evening, started Wednesday at 7:00: Tuesday's 7:00 was missed, Wednesday's rings.
+        var monday = new FakeTime(new DateTimeOffset(2026, 11, 30, 19, 0, 0, TimeSpan.FromHours(-7)), FakeTime.Denver);
+        var (engine, time, _, _) = Make(time: monday);
+        engine.SaveAlarm(new Alarm(Guid.NewGuid(), 7, 0) { Label = "Gym", Days = AlarmDays.Weekdays });
+        engine.Check();
+        var saved = engine.State;
+        time.Utc = new DateTimeOffset(2026, 12, 2, 7, 0, 0, TimeSpan.FromHours(-7)).ToUniversalTime();
+        var (later, _, said, rang) = Make(saved, time);
+        later.Check();
+        Assert.Equal("Gym", Assert.Single(rang).Label);
+        Assert.Equal($"Missed {new DateTime(2026, 12, 1, 7, 0, 0).ToString("t", CultureInfo.CurrentCulture)} alarm", Assert.Single(said));
+        time.Advance(TimeSpan.FromSeconds(20));
+        later.Check();
+        Assert.Single(rang);
+        Assert.Single(said);
+    }
+
+    [Fact]
     public void A_one_off_alarm_turns_off_after_ringing_and_repeat_days_skip_the_weekend()
     {
         var (engine, time, _, rang) = Make();

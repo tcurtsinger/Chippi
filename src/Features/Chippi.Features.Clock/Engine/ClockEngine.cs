@@ -165,10 +165,10 @@ public sealed class ClockEngine
     /// <summary>When <paramref name="alarm"/> rings next after <paramref name="after"/>, in this PC's zone; null when it's off.</summary>
     public DateTimeOffset? NextRing(Alarm alarm, DateTimeOffset after)
     {
+        if (_state.Snoozed.TryGetValue(alarm.Id, out var snoozed))
+            return snoozed; // a snoozed one-off is off since its first ring, and still due
         if (!alarm.On)
             return null;
-        if (_state.Snoozed.TryGetValue(alarm.Id, out var snoozed))
-            return snoozed;
         var local = TimeZoneInfo.ConvertTime(after, Zone);
         for (int day = 0; day <= 7; day++)
         {
@@ -419,18 +419,31 @@ public sealed class ClockEngine
         for (int i = 0; i < alarms.Count; i++)
         {
             var alarm = alarms[i];
-            if (!alarm.On || _ringing.Any(r => r.Id == alarm.Id))
+            bool isSnoozed = snoozed.TryGetValue(alarm.Id, out var s);
+            if ((!alarm.On && !isSnoozed) || _ringing.Any(r => r.Id == alarm.Id))
                 continue;
-            DateTimeOffset? due = snoozed.TryGetValue(alarm.Id, out var s) ? s : NextRing(alarm, since);
+            DateTimeOffset? due = isSnoozed ? s : NextRing(alarm, since);
             if (due is not { } at || at > now)
                 continue;
+            // Every occurrence since the last check: only the latest counts, so a missed day never swallows today's on-time ring.
+            DateTimeOffset? missed = null;
+            if (!isSnoozed && alarm.Days != AlarmDays.None)
+                while (NextRing(alarm, at) is { } later && later <= now)
+                {
+                    missed = at;
+                    at = later;
+                }
             snoozed.Remove(alarm.Id);
             changed = true;
             if (alarm.Days == AlarmDays.None)
                 alarms[i] = alarm with { On = false }; // a one-off rings once
             string time = Time(at);
             if (now - at <= Grace)
+            {
+                if (missed is { } earlier)
+                    Announce?.Invoke($"Missed {Time(earlier)} alarm", alarm.Label);
                 Ring(new Ringing(alarm.Id, true, time, alarm.Label, alarm.Snooze, alarm.Sound, now));
+            }
             else
                 Announce?.Invoke($"Missed {time} alarm", alarm.Label);
         }

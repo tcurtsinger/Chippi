@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Chippi.Features.Clock.Tests" />
+    <InternalsVisibleTo Include="Chippi.Notifications.Tests" />
   </ItemGroup>
 
 </Project>
