@@ -21,11 +21,15 @@ namespace Chippi.App.Shell;
 public sealed class ShellContext
 {
     /// <param name="devProfile">CHIPPI_DEV_PROFILE, or null for a normal run.</param>
+    /// <summary>A dev profile's run (CHIPPI_DEV_PROFILE): features that would sound or touch the real PC stay quiet.</summary>
+    public bool IsDevProfile { get; }
+
     public ShellContext(ConfigStore config, ILoggerFactory loggerFactory, bool debugMode, string? devProfile = null)
     {
         Config = config;
         LoggerFactory = loggerFactory;
         DebugMode = debugMode;
+        IsDevProfile = !string.IsNullOrWhiteSpace(devProfile);
         Services = new ModuleServices
         {
             DataRoot = string.IsNullOrWhiteSpace(devProfile)

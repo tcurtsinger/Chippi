@@ -314,6 +314,9 @@ public partial class App : Application
         shell.Registry.Register(finder);
         // Activity Monitor: a bundled app of the macOS shell (Shared/activity-monitor-brief.md), opened by its command.
         shell.Registry.Register(new Chippi.Features.ActivityMonitor.ActivityMonitorModule());
+        // Clock: a bundled app of the macOS shell (Shared/clock-brief.md); alarms ring silently in a dev profile.
+        shell.Registry.Register(new Chippi.Features.Clock.ClockModule(TimeProvider.System,
+            shell.IsDevProfile ? () => Chippi.Features.Clock.Engine.SilentClockSound.Instance : () => new Chippi.Features.Clock.Engine.WindowsClockSound()));
         // Spotlight: Search opens as its own window while the macOS shell is on (Shared/spotlight-launchpad-brief.md).
         commandBar.ShellOn = () => macDesktop is { IsRunning: true, Settings.IsMac: true };
         var spotlight = new Chippi.Features.MacDesktop.ShellSpotlight(

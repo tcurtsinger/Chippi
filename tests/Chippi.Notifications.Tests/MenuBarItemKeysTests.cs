@@ -32,6 +32,13 @@ public sealed class MenuBarItemKeysTests
     }
 
     [Fact]
+    public void Launchpad_opens_clock_by_its_own_keys()
+    {
+        Assert.Equal(Chippi.Features.Clock.ClockModule.Id, Chippi.Features.MacDesktop.Launchpad.BundledApps.ClockFeature);
+        Assert.Equal(Chippi.Features.Clock.ClockModule.OpenCommand, Chippi.Features.MacDesktop.Launchpad.BundledApps.ClockCommand);
+    }
+
+    [Fact]
     public void Each_item_names_its_features_own_command_or_page()
     {
         Assert.Equal(Chippi.Features.CommandBar.CommandBarModule.OpenCommand, BarItems.SearchCommand);

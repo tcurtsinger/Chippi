@@ -104,6 +104,9 @@ public sealed class LaunchpadTests
         Assert.NotNull(icon);
         Assert.Equal(96, icon!.PixelWidth);
         Assert.Null(BundledApps.Icon(apps[1], 96));
+        var clock = Assert.Single(BundledApps.Running(feature => feature == BundledApps.ClockFeature));
+        Assert.Equal("Clock", clock.Name);
+        Assert.Equal(48, BundledApps.Icon(clock, 48)!.PixelWidth);
     });
 
     [Fact]
