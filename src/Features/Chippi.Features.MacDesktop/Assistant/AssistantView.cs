@@ -4,6 +4,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -26,13 +27,26 @@ public sealed class AssistantView : StackPanel
     private readonly TranslateTransform _bob = new();
     private readonly TextBlock _label = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
     private readonly ChippiPet _pet = new() { Size = 20, IsDecorative = true, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _wave = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+    private readonly Border _box;
 
     public AssistantView(AssistantModel model)
     {
         _model = model;
         Width = Width366;
-        Field = new SearchBox { Placeholder = "Ask Chippi", Height = 34, FontSize = 13, VerticalContentAlignment = VerticalAlignment.Center };
+        Field = new TextBox
+        {
+            FontSize = 13,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            FocusVisualStyle = null,
+            Padding = new Thickness(0),
+        };
+        Field.SetResourceReference(Control.ForegroundProperty, "IslandTextBrush");
+        Field.SetResourceReference(TextBoxBase.CaretBrushProperty, "IslandTextBrush");
         AutomationProperties.SetName(Field, "Ask Chippi");
+        _box = TypingBox();
         Field.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter && Field.Text.Trim().Length > 0)
@@ -42,7 +56,8 @@ public sealed class AssistantView : StackPanel
             }
         };
         _pet.RenderTransform = _bob;
-        Header = new StackPanel { Orientation = Orientation.Horizontal, Height = 24, Children = { _pet, _label } };
+        Header = new StackPanel { Orientation = Orientation.Horizontal, Height = 24, Children = { _pet, _label, _wave } };
+        BuildWave();
         _label.SetResourceReference(TextBlock.ForegroundProperty, "IslandTextBrush");
         Focusable = true;
         FocusVisualStyle = null;
@@ -61,7 +76,7 @@ public sealed class AssistantView : StackPanel
     public StackPanel Header { get; }
 
     /// <summary>Typing's field, the page's first focus.</summary>
-    public SearchBox Field { get; }
+    public TextBox Field { get; }
 
     /// <summary>Open terminal on "Claude sign-in needed".</summary>
     public event Action? OpenTerminal;
@@ -94,20 +109,13 @@ public sealed class AssistantView : StackPanel
             _ => "",
         };
         Bob(state == AssistantState.Thinking);
+        Wave(state == AssistantState.Listening);
         _pet.Mood = state == AssistantState.Listening ? PetMood.Listening : PetMood.Idle;
 
         switch (state)
         {
             case AssistantState.Typing:
-                if (Field.Parent is Panel old)
-                    old.Children.Remove(Field);
-                var row = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
-                var mic = Icon(LucideIcons.Mic, "IslandTextTertiaryBrush");
-                mic.Margin = new Thickness(8, 0, 0, 0);
-                DockPanel.SetDock(mic, System.Windows.Controls.Dock.Right);
-                row.Children.Add(mic);
-                row.Children.Add(Field);
-                Children.Add(row);
+                Children.Add(_box);
                 Children.Add(Hints(("Enter", "Ask"), (null, "Hold the shortcut to talk")));
                 break;
             case AssistantState.Listening:
@@ -190,23 +198,22 @@ public sealed class AssistantView : StackPanel
         return words;
     }
 
+    // The question on its own line, Cancel and the verb under it on the right, so a long action name has the whole width.
     private Border ActionCard(Chippi.Core.Modules.ChippiCommand command)
     {
         var question = AssistantRules.Question(command);
-        var text = new TextBlock { Text = question, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(10, 0, 8, 0) };
+        var text = new TextBlock { Text = question, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 0, 0, 0) };
         text.SetResourceReference(TextBlock.ForegroundProperty, "IslandTextBrush");
+        var line = new DockPanel();
+        var icon = Icon(LucideIcons.Get(command.Icon), "IslandAccentBrush");
+        DockPanel.SetDock(icon, System.Windows.Controls.Dock.Left);
+        line.Children.Add(icon);
+        line.Children.Add(text);
         var cancel = Button("Cancel", "IslandButtonStyle", _model.Cancel);
         var verb = Button(AssistantRules.Verb(command), "IslandAccentButtonStyle", () => _ = _model.ConfirmAsync());
         verb.Margin = new Thickness(6, 0, 0, 0);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Children = { cancel, verb } };
-        var row = new DockPanel();
-        var icon = Icon(LucideIcons.Get(command.Icon), "IslandAccentBrush");
-        DockPanel.SetDock(icon, System.Windows.Controls.Dock.Left);
-        DockPanel.SetDock(buttons, System.Windows.Controls.Dock.Right);
-        row.Children.Add(icon);
-        row.Children.Add(buttons);
-        row.Children.Add(text);
-        var card = new Border { Child = row, Margin = new Thickness(0, 10, 0, 0) };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0), Children = { cancel, verb } };
+        var card = new Border { Child = new StackPanel { Children = { line, buttons } }, Margin = new Thickness(0, 10, 0, 0) };
         card.SetResourceReference(StyleProperty, "IslandCardStyle");
         AutomationProperties.SetName(card, question);
         return card;
@@ -220,20 +227,74 @@ public sealed class AssistantView : StackPanel
         return new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0), Children = { Icon(glyph, "IslandAccentBrush"), line } };
     }
 
-    private StackPanel Needs(string text, string? button, Action? press)
+    private DockPanel Needs(string text, string? button, Action? press)
     {
         var line = new TextBlock { Text = text, FontSize = 15, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
         line.SetResourceReference(TextBlock.ForegroundProperty, "IslandTextBrush");
         AutomationProperties.SetName(line, text);
-        var panel = new StackPanel { Margin = new Thickness(0, 10, 0, 0), Children = { line } };
+        // The message and its one way out on one row, the button on the right.
+        var panel = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
         if (button is not null && press is not null)
         {
             var open = Button(button, "IslandButtonStyle", press);
-            open.HorizontalAlignment = HorizontalAlignment.Left;
-            open.Margin = new Thickness(0, 10, 0, 0);
+            open.Margin = new Thickness(10, 0, 0, 0);
+            open.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(open, System.Windows.Controls.Dock.Right);
             panel.Children.Add(open);
         }
+        panel.Children.Add(line);
         return panel;
+    }
+
+    // Typing's field: the text and its placeholder, the microphone inside on the right.
+    private Border TypingBox()
+    {
+        var placeholder = new TextBlock { Text = "Ask Chippi", FontSize = 13, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        placeholder.SetResourceReference(TextBlock.ForegroundProperty, "IslandTextTertiaryBrush");
+        Field.TextChanged += (_, _) => placeholder.Visibility = Field.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var mic = Icon(LucideIcons.Mic, "IslandTextTertiaryBrush");
+        mic.Margin = new Thickness(8, 0, 0, 0);
+        AutomationProperties.SetName(mic, "Hold the shortcut to talk");
+        var row = new DockPanel();
+        DockPanel.SetDock(mic, System.Windows.Controls.Dock.Right);
+        row.Children.Add(mic);
+        row.Children.Add(new Grid { Children = { placeholder, Field } });
+        var box = new Border { Child = row, Height = 36, CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 0, 10, 0), Margin = new Thickness(0, 8, 0, 0), BorderThickness = new Thickness(1) };
+        box.SetResourceReference(Border.BackgroundProperty, "IslandButtonBrush");
+        box.SetResourceReference(Border.BorderBrushProperty, "IslandBorderBrush");
+        return box;
+    }
+
+    // Listening's waveform: 18 bars beside the label, rising and falling at their own pace; still bars with reduced motion.
+    private void BuildWave()
+    {
+        double[] rest = [5, 9, 14, 8, 12, 16, 10, 6, 13, 9, 15, 11, 7, 12, 8, 14, 9, 5];
+        for (int i = 0; i < rest.Length; i++)
+        {
+            var bar = new Border { Width = 2.5, Height = rest[i], CornerRadius = new CornerRadius(1.25), Margin = new Thickness(0, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1) };
+            bar.SetResourceReference(Border.BackgroundProperty, "IslandAccentBrush");
+            _wave.Children.Add(bar);
+        }
+        _wave.Visibility = Visibility.Collapsed;
+    }
+
+    private void Wave(bool on)
+    {
+        _wave.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        bool move = on && !Motion.IsReduced;
+        for (int i = 0; i < _wave.Children.Count; i++)
+        {
+            var scale = (ScaleTransform)((Border)_wave.Children[i]).RenderTransform;
+            if (!move)
+            {
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                continue;
+            }
+            if (scale.HasAnimatedProperties)
+                continue;
+            var pulse = new DoubleAnimation(0.35, 1, TimeSpan.FromMilliseconds(280 + (i * 53 % 240))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase() };
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
+        }
     }
 
     private static Button Button(string text, string style, Action press)

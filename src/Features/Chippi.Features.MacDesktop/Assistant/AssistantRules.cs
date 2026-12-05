@@ -26,34 +26,29 @@ public static class AssistantRules
     /// <summary>A tap shorter than this opens typing; a longer hold listens.</summary>
     public static readonly TimeSpan TapLimit = TimeSpan.FromMilliseconds(300);
 
-    // Nothing the assistant offers deletes, installs, ends or sends: a command named with one of these words is never offered.
-    private static readonly string[] Never =
-    [
-        "delete", "remove", "empty", "clean", "clear", "erase", "wipe", "uninstall", "install", "update", "end ", "kill", "quit", "close",
-        "shut down", "shutdown", "restart", "sign out", "log off", "send", "share", "email", "format", "eject", "lock", "sleep", "hibernate",
-    ];
+    // The actions the assistant may offer, by command key: opening an app's page, the audio output and volume, Keep awake, Search, Finder,
+    // Launchpad, Mission Control and a capture. Nothing else, whatever its name: a command a feature adds later isn't offered until it's listed
+    // here. None of them deletes, installs, ends or sends anything.
+    private static readonly HashSet<string> Keys = new(StringComparer.Ordinal)
+    {
+        "audio-routing/volume", "audio-routing/mute", "keep-awake/toggle", "keep-awake/value", "command-bar/open", "finder/open", "finder/new",
+        "mac-desktop/launchpad", "mac-desktop/mission-control", "screen-capture/region",
+    };
 
-    /// <summary>
-    /// The commands Claude may pick from: the features' own commands and value rows, without anything that pastes, inserts text, needs admin,
-    /// only shows text, or whose name says it deletes, installs, ends or sends. Each key once.
-    /// </summary>
+    // Key prefixes: each audio output (audio-routing/output/<id>) and each island page (page/<tile>).
+    private static readonly string[] Prefixes = ["audio-routing/output/", "page/"];
+
+    /// <summary>Whether the assistant may offer <paramref name="command"/>: its key is listed, and it neither pastes, inserts nor needs admin.</summary>
+    public static bool Eligible(ChippiCommand command) =>
+        command.Kind is not (ChippiCommandKind.Paste or ChippiCommandKind.Insert) && !command.NeedsAdmin && command.Preview is null && !command.MenuOnly
+        && !string.IsNullOrWhiteSpace(command.Name)
+        && (Keys.Contains(command.Key) || Prefixes.Any(p => command.Key.Length > p.Length && command.Key.StartsWith(p, StringComparison.Ordinal)));
+
+    /// <summary>The commands Claude may pick from: the eligible ones among the features' commands and value rows, each key once.</summary>
     public static IReadOnlyList<ChippiCommand> Allowed(IEnumerable<ChippiCommand> commands)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var allowed = new List<ChippiCommand>();
-        foreach (var command in commands)
-        {
-            if (command.Kind is ChippiCommandKind.Paste or ChippiCommandKind.Insert || command.NeedsAdmin || command.Preview is not null || command.MenuOnly)
-                continue;
-            if (string.IsNullOrWhiteSpace(command.Key) || string.IsNullOrWhiteSpace(command.Name))
-                continue;
-            string name = " " + command.Name.ToLowerInvariant() + " ";
-            if (Never.Any(word => name.Contains(" " + word, StringComparison.Ordinal)))
-                continue;
-            if (seen.Add(command.Key))
-                allowed.Add(command);
-        }
-        return allowed;
+        return [.. commands.Where(c => Eligible(c) && seen.Add(c.Key))];
     }
 
     /// <summary>What goes to Claude: who it is, the readout, the actions, the last turns and the question, with the answer's form.</summary>
@@ -133,12 +128,30 @@ public static class AssistantRules
     private static string? Str(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    /// <summary>The card's question: the command's name and "?" ("Switch output to Headphones?").</summary>
-    public static string Question(ChippiCommand command) => command.Name.TrimEnd('.', '?', ' ') + "?";
+    /// <summary>
+    /// What Search's audio rows are asked with: Sound answers "output" with a row per active output ("Output to Headphones"), and only a search
+    /// that starts with the word gets them, so the assistant asks with the word itself rather than the question.
+    /// </summary>
+    public const string OutputSearch = "output";
 
-    /// <summary>The card's button: the command's own verb, else the first word of its name ("Switch").</summary>
+    private const string OutputKey = "audio-routing/output/", OutputName = "Output to ";
+
+    private static string? OutputOf(ChippiCommand command) =>
+        command.Key.StartsWith(OutputKey, StringComparison.Ordinal) && command.Name.StartsWith(OutputName, StringComparison.Ordinal) && command.Name.Length > OutputName.Length
+            ? command.Name[OutputName.Length..] : null;
+
+    /// <summary>The audio outputs' names, from Sound's output rows, for the readout.</summary>
+    public static IReadOnlyList<string> OutputNames(IEnumerable<ChippiCommand> rows) => [.. rows.Select(OutputOf).OfType<string>().Distinct()];
+
+    /// <summary>The card's question: the command's name and "?"; an output row reads "Switch output to Headphones?".</summary>
+    public static string Question(ChippiCommand command) =>
+        OutputOf(command) is { } output ? $"Switch output to {output}?" : command.Name.TrimEnd('.', '?', ' ') + "?";
+
+    /// <summary>The card's button: the command's own verb, "Switch" for an output, else the first word of its name.</summary>
     public static string Verb(ChippiCommand command) =>
-        command.Verb is { Length: > 0 } verb ? verb : command.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "Run";
+        command.Verb is { Length: > 0 } verb ? verb
+        : OutputOf(command) is not null ? "Switch"
+        : command.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "Run";
 
     /// <summary>A free-space line for a drive: "C: 212 GB free of 953 GB".</summary>
     public static string Drive(string name, long free, long total) => $"{name.TrimEnd('\\')} {Size(free)} free of {Size(total)}";

@@ -60,6 +60,9 @@ public sealed class AssistantSources
     public required IClaudeAsk Claude { get; init; }
     public required Func<IReadOnlyList<ChippiCommand>> Commands { get; init; }
     public Func<string, IReadOnlyList<ChippiCommand>> Search { get; init; } = _ => [];
+
+    /// <summary>Value rows offered whatever the question's words: the audio outputs (Search's rows for "output").</summary>
+    public Func<IReadOnlyList<ChippiCommand>> Values { get; init; } = () => [];
     public required Func<AssistantReadout> Readout { get; init; }
     public ISpeechIn SpeechIn { get; init; } = new QuietSpeechIn();
     public ISpeechOut SpeechOut { get; init; } = new QuietSpeechOut();
@@ -77,6 +80,7 @@ public sealed class AssistantModel(AssistantSources sources)
     private CancellationTokenSource? _asking;
     private CancellationTokenSource? _speaking;
     private long _listen;
+    private long _conversation;
 
     public event Action? Changed;
 
@@ -177,7 +181,7 @@ public sealed class AssistantModel(AssistantSources sources)
         try
         {
             if (options.Actions)
-                allowed = AssistantRules.Allowed([.. sources.Commands(), .. sources.Search(question)]);
+                allowed = AssistantRules.Allowed([.. sources.Commands(), .. sources.Values(), .. sources.Search(question)]);
             string prompt = AssistantRules.Prompt(question, _turns, sources.Readout(), allowed);
             result = await sources.Claude.AskAsync(prompt, asking.Token);
         }
@@ -204,7 +208,8 @@ public sealed class AssistantModel(AssistantSources sources)
         }
         var reply = AssistantRules.Read(result.Answer, allowed);
         Answer = reply.Say;
-        if (reply.Action is { } key && allowed.FirstOrDefault(a => a.Key == key) is { } command)
+        // Actions may have been turned off while Claude answered: then the words alone.
+        if (reply.Action is { } key && sources.Options().Actions && allowed.FirstOrDefault(a => a.Key == key) is { } command && AssistantRules.Eligible(command))
         {
             Proposed = command;
             Done = reply.Done ?? command.Name;
@@ -228,13 +233,28 @@ public sealed class AssistantModel(AssistantSources sources)
         if (State != AssistantState.Action || Proposed is not { } command)
             return;
         Proposed = null;
-        try
+        // Checked again as it runs: Actions turned off while the card showed runs nothing.
+        if (!sources.Options().Actions || !AssistantRules.Eligible(command))
         {
-            await command.Run();
+            Done = "";
+            Fail($"{AssistantRules.Verb(command)} unavailable");
+            return;
         }
-        catch (Exception ex)
+        long conversation = _conversation;
+        Set(AssistantState.Thinking);
+        Exception? failed = null;
+        try { await command.Run(); }
+        catch (Exception ex) { failed = ex; }
+        // Its result belongs to the conversation that confirmed it: closed, or a newer question since, and it changes nothing.
+        if (conversation != _conversation)
         {
-            Log.Warn($"Assistant: {command.Key} failed", ex);
+            if (failed is not null)
+                Log.Warn($"Assistant: {command.Key} failed after its conversation ended", failed);
+            return;
+        }
+        if (failed is not null)
+        {
+            Log.Warn($"Assistant: {command.Key} failed", failed);
             Fail($"{AssistantRules.Verb(command)} failed");
             return;
         }
@@ -269,6 +289,7 @@ public sealed class AssistantModel(AssistantSources sources)
     private void Stop()
     {
         _listen++;
+        _conversation++;
         try { sources.SpeechIn.Cancel(); } catch (Exception ex) { Log.Warn("Assistant: stopping speech recognition failed", ex); }
         _speaking?.Cancel();
         _speaking = null;

@@ -60,7 +60,7 @@ public sealed class MacDesktopRows : UserControl
     private readonly ComboBox _cornerDelay = SettingsLayout.Combo([.. CornerDelays.Select(d => $"{d} ms")]);
     private readonly FrameworkElement _missionRows;
     private readonly ShortcutSetting _assistantKeys;
-    private readonly ComboBox _assistantLanguage = SettingsLayout.Combo([]), _assistantSpeak = SettingsLayout.Combo(["When asked by voice", "Never"]), _assistantVoice = SettingsLayout.Combo([]);
+    private readonly ComboBox _assistantLanguage, _assistantSpeak = SettingsLayout.Combo(["When asked by voice", "Never"]), _assistantVoice;
     private readonly ToggleButton _assistantActions = Switch("Actions");
     private readonly FrameworkElement _assistantRows;
     private readonly IReadOnlyList<(string? Tag, string Name)> _languages;
@@ -207,11 +207,8 @@ public sealed class MacDesktopRows : UserControl
         _assistantKeys = new ShortcutSetting("Assistant", module.EditAssistantShortcut);
         _languages = [(null, "Windows default"), .. module.AssistantLanguages()];
         _voices = module.AssistantVoices();
-        foreach (var (_, name) in _languages)
-            _assistantLanguage.Items.Add(name);
-        _assistantVoice.Items.Add("Windows default");
-        foreach (string voice in _voices)
-            _assistantVoice.Items.Add(voice);
+        _assistantLanguage = SettingsLayout.Combo([.. _languages.Select(l => l.Name)]);
+        _assistantVoice = SettingsLayout.Combo(["Windows default", .. _voices]);
         AutomationProperties.SetName(_assistantLanguage, "Voice in");
         AutomationProperties.SetName(_assistantSpeak, "Speak answers");
         AutomationProperties.SetName(_assistantVoice, "Voice");

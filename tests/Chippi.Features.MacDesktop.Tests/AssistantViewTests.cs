@@ -40,9 +40,7 @@ public sealed class AssistantViewTests
             {
                 Claude = Claude,
                 Commands = () => [new("keep-awake/toggle", "Keep awake", "Coffee", Run("keep-awake/toggle"))],
-                Search = text => text.Contains("headphones", StringComparison.OrdinalIgnoreCase)
-                    ? [new("sound/output/headphones", "Switch output to Headphones", "Headphones", Run("sound/output/headphones")) { Kind = ChippiCommandKind.Value }]
-                    : [],
+                Values = () => [new(Headphones, "Output to Headphones", "Headphones", Run(Headphones)) { Kind = ChippiCommandKind.Value }],
                 Readout = AssistantTests.Readout,
                 SpeechIn = In,
                 SpeechOut = new FakeSpeechOut(),
@@ -65,11 +63,12 @@ public sealed class AssistantViewTests
         }
     }
 
-    // Chippi.UI's theme and the island's styles on the host itself, so no Application is made in this test process.
+    // Chippi.UI's theme and the island's styles on the host itself, so no Application is made in this test process. The open notch is black
+    // with the dark theme's island ink in both themes (IslandPanelWindow.ApplySurface), so the page always gets the dark dictionary.
     private static Border Styled(Border host)
     {
         _ = System.IO.Packaging.PackUriHelper.UriSchemePack;
-        string theme = ShotsFolder.Light ? "Light" : "Dark";
+        const string theme = "Dark";
         foreach (string source in new[] { $"Chippi.UI;component/Themes/{theme}.xaml", "Chippi.UI;component/Themes/Palette.xaml", "Chippi.UI;component/Themes/SharedStyles.xaml", "Chippi.UI;component/Controls/Controls.xaml", "Chippi;component/Island/IslandStyles.xaml" })
             host.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/" + source) });
         host.SetResourceReference(TextElement.ForegroundProperty, "IslandTextBrush");
@@ -148,7 +147,7 @@ public sealed class AssistantViewTests
         Assert.Contains("Esc Cancel", names);
 
         rig.In.Final = "Switch my sound to the headphones";
-        rig.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"","action":"sound/output/headphones","done":"Output: Headphones"}"""));
+        rig.Claude.Answers.Enqueue(new(AskState.Ok, $$"""{"say":"","action":"{{Headphones}}","done":"Output: Headphones"}"""));
         await rig.Model.ReleaseAsync();
         Fits(rig, "action");
         Assert.Contains("Switch output to Headphones?", Names(rig.View));
@@ -156,7 +155,7 @@ public sealed class AssistantViewTests
         Click(Find(rig.View, "Switch"));
         await Task.Yield();
         Fits(rig, "done");
-        Assert.Equal(["sound/output/headphones"], rig.Ran);
+        Assert.Equal([Headphones], rig.Ran);
         Assert.Contains("Output: Headphones", Names(rig.View));
 
         rig.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"412 GB free of 1 TB on C:."}"""));
@@ -238,12 +237,12 @@ public sealed class AssistantViewTests
         });
         await Shoot("act", async rig =>
         {
-            rig.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"","action":"sound/output/headphones","done":"Output: Headphones"}"""));
+            rig.Claude.Answers.Enqueue(new(AskState.Ok, $$"""{"say":"","action":"{{Headphones}}","done":"Output: Headphones"}"""));
             await rig.Model.AskAsync("Switch my sound to the headphones");
         });
         await Shoot("done", async rig =>
         {
-            rig.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"","action":"sound/output/headphones","done":"Output: Headphones"}"""));
+            rig.Claude.Answers.Enqueue(new(AskState.Ok, $$"""{"say":"","action":"{{Headphones}}","done":"Output: Headphones"}"""));
             await rig.Model.AskAsync("Switch my sound to the headphones");
             await rig.Model.ConfirmAsync();
         });
@@ -290,7 +289,7 @@ public sealed class AssistantViewTests
             CornerRadius = new CornerRadius(0, 0, 22, 22),
             Child = column,
         });
-        notch.SetResourceReference(Border.BackgroundProperty, "IslandBrush");
+        notch.Background = Brushes.Black; // the notch's own black, as IslandPanelWindow draws it at the notch
         var backdrop = new Border { Padding = new Thickness(20, 0, 20, 20), Child = notch, Background = new SolidColorBrush(ShotsFolder.Light ? Color.FromRgb(0xE8, 0xEA, 0xF0) : Color.FromRgb(0x2A, 0x2D, 0x3A)) };
         backdrop.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         backdrop.Arrange(new Rect(backdrop.DesiredSize));

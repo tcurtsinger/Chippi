@@ -49,12 +49,14 @@ internal sealed class ShellAssistant : IDisposable
             Claude = ClaudeAsk.Windows(context.DataDirectory),
             Commands = () => [.. context.Commands().Where(c => c.Key != Command)],
             Search = context.SearchCommands,
+            Values = () => context.SearchCommands(AssistantRules.OutputSearch),
             Readout = () => Readout(Outputs(), Playing()),
             // Only the real profile opens the microphone or speaks (or a dev run that asks for it): tests and dev profiles get the quiet ones.
             SpeechIn = speech ? new WindowsSpeechIn(a => _dispatcher.BeginInvoke(a)) : new QuietSpeechIn(),
             SpeechOut = _speechOut,
             Options = () => new(module.Settings.AssistantActions, module.Settings.AssistantSpeaks, module.Settings.AssistantVoice, module.Settings.AssistantLanguage),
         });
+        Outputs = () => (AssistantRules.OutputNames(context.SearchCommands(AssistantRules.OutputSearch)), null);
         _release = new AssistantRelease(press => _dispatcher.BeginInvoke(() => _trigger!.Released(press)));
         _trigger = new AssistantTrigger(() => _release.Current, After, OpenTyping, StartListening, () => _ = Model.ReleaseAsync());
         _shortcut = new ShellShortcut(module, "Assistant", s => s.AssistantShortcut, (s, keys) => s with { AssistantShortcut = keys }, _trigger.Pressed);
@@ -70,7 +72,7 @@ internal sealed class ShellAssistant : IDisposable
 
     public AssistantModel Model { get; }
 
-    /// <summary>The audio outputs' names and the current one, from the app (the readout's); none without it.</summary>
+    /// <summary>The audio outputs' names for the readout: Sound's output rows in Search (none while Sound's routing isn't running).</summary>
     public Func<(IReadOnlyList<string> Names, string? Current)> Outputs { get; set; } = () => ([], null);
 
     /// <summary>What's playing ("Night Drive · Kavinsky"), from the app; null for nothing.</summary>

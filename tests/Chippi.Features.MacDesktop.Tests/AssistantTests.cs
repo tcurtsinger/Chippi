@@ -70,6 +70,8 @@ public sealed class AssistantTests
         public void Stop() => Stops++;
     }
 
+    internal const string Headphones = "audio-routing/output/{0.0.0.00000000}.{headphones}";
+
     private static readonly DateTimeOffset Now = new(2026, 12, 4, 15, 10, 0, TimeSpan.FromHours(-6));
 
     internal static AssistantReadout Readout() => new(Now, TimeZoneInfo.Utc, ["C: 212 GB free of 953 GB"], ["Speakers", "Headphones"], "Speakers", null);
@@ -82,6 +84,9 @@ public sealed class AssistantTests
         public List<string> Ran { get; } = [];
         public AssistantOptions Options { get; set; } = new();
         public bool FailRun { get; set; }
+        public List<ChippiCommand> Extra { get; } = [];
+        public TaskCompletionSource? RunGate { get; set; }
+        public TaskCompletionSource? RunGateUsed { get; private set; }
         public AssistantModel Model { get; }
 
         public Fixture()
@@ -92,10 +97,13 @@ public sealed class AssistantTests
                 Commands = () =>
                 [
                     Command("keep-awake/toggle", "Keep awake"),
-                    Command("capture/region", "Capture region"),
+                    Command("screen-capture/region", "Capture region"),
+                    .. Extra,
                     Command("clipboard/paste-1", "Paste item") with { Kind = ChippiCommandKind.Paste },
                 ],
-                Search = text => text.Contains("headphones", StringComparison.OrdinalIgnoreCase) ? [Command("sound/output/headphones", "Switch output to Headphones") with { Kind = ChippiCommandKind.Value }] : [],
+                // As Sound does: output rows only for a search that starts with "output"; the question's own words find none.
+                Search = text => text.StartsWith("output", StringComparison.OrdinalIgnoreCase) ? [Command(Headphones, "Output to Headphones") with { Kind = ChippiCommandKind.Value }] : [],
+                Values = () => [Command(Headphones, "Output to Headphones") with { Kind = ChippiCommandKind.Value }],
                 Readout = Readout,
                 SpeechIn = In,
                 SpeechOut = Out,
@@ -103,39 +111,66 @@ public sealed class AssistantTests
             });
         }
 
-        public ChippiCommand Command(string key, string name) => new(key, name, "Zap", () =>
+        public ChippiCommand Command(string key, string name) => new(key, name, "Zap", async () =>
         {
-            if (FailRun)
-                throw new InvalidOperationException("no");
             Ran.Add(key);
-            return Task.CompletedTask;
+            bool fail = FailRun;
+            if (RunGate is { } gate)
+            {
+                RunGateUsed = gate;
+                await gate.Task;
+            }
+            if (fail)
+                throw new InvalidOperationException("no");
         });
     }
 
     [Fact]
-    public void Only_safe_commands_are_offered()
+    public void Only_listed_commands_are_offered_whatever_their_names()
     {
         static ChippiCommand C(string key, string name) => new(key, name, "Zap", () => Task.CompletedTask);
         var allowed = AssistantRules.Allowed(
         [
-            C("a", "Keep awake"),
-            C("b", "Paste item") with { Kind = ChippiCommandKind.Paste },
-            C("c", "Insert date") with { Kind = ChippiCommandKind.Insert },
-            C("d", "Free port 3000") with { NeedsAdmin = true },
-            C("e", "Copy of a note") with { Preview = "text" },
-            C("f", "Empty Recycle Bin"),
-            C("g", "Clean temporary files"),
-            C("h", "End node.exe"),
-            C("i", "Uninstall app"),
-            C("j", "Shut down"),
-            C("k", "Send to phone"),
-            C("a", "Keep awake again"),
-            C("l", "Open Finder") with { Kind = ChippiCommandKind.Page },
-            C("m", "Switch output to Headphones") with { Kind = ChippiCommandKind.Value },
-            C("n", "Install updates"),
-            C("o", "Menu row") with { MenuOnly = true },
+            C("keep-awake/toggle", "Keep awake"),
+            C("power/off", "Power off"), // an ordinary name, but not listed
+            C("some-feature/new", "Open the thing"),
+            C("clipboard/paste-1", "Paste item") with { Kind = ChippiCommandKind.Paste },
+            C("screen-capture/region", "Capture region") with { NeedsAdmin = true },
+            C("page/finder", "Finder") with { Preview = "text" },
+            C("keep-awake/toggle", "Keep awake again"),
+            C("page/sound", "Sound") with { Kind = ChippiCommandKind.Page },
+            C("page/", "Nothing after the prefix"),
+            C("audio-routing/output/{0.0.0.00000000}.{abc}", "Output to Headphones") with { Kind = ChippiCommandKind.Value },
+            C("audio-routing/volume", "Volume to 40%") with { Kind = ChippiCommandKind.Value },
+            C("mac-desktop/launchpad", "Launchpad") with { MenuOnly = true },
         ]);
-        Assert.Equal(["a", "l", "m"], allowed.Select(a => a.Key));
+        Assert.Equal(["keep-awake/toggle", "page/sound", "audio-routing/output/{0.0.0.00000000}.{abc}", "audio-routing/volume"], allowed.Select(a => a.Key));
+    }
+
+    [Fact]
+    public async Task An_unlisted_command_reaches_neither_the_prompt_nor_a_card()
+    {
+        var f = new Fixture();
+        f.Extra.Add(f.Command("power/off", "Power off"));
+        f.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"Turning it off.","action":"power/off"}"""));
+        await f.Model.AskAsync("power off the pc");
+        Assert.DoesNotContain("power/off", f.Claude.Prompts[0]);
+        Assert.DoesNotContain("Power off", f.Claude.Prompts[0]);
+        Assert.Equal(AssistantState.Answer, f.Model.State);
+        Assert.Null(f.Model.Proposed);
+        Assert.Empty(f.Ran);
+    }
+
+    [Fact]
+    public void Outputs_come_from_Sounds_output_rows()
+    {
+        static ChippiCommand C(string key, string name) => new(key, name, "Zap", () => Task.CompletedTask);
+        IReadOnlyList<ChippiCommand> rows = [C("audio-routing/output/1", "Output to Speakers"), C("audio-routing/output/2", "Output to Headphones"), C("audio-routing/volume", "Volume to 40%")];
+        Assert.Equal(["Speakers", "Headphones"], AssistantRules.OutputNames(rows));
+        Assert.Equal("Switch output to Headphones?", AssistantRules.Question(rows[1]));
+        Assert.Equal("Switch", AssistantRules.Verb(rows[1]));
+        var readout = Chippi.Features.MacDesktop.Assistant.ShellAssistant.Readout((AssistantRules.OutputNames(rows), null), null);
+        Assert.Contains("Audio outputs: Speakers, Headphones", AssistantRules.Prompt("hi", [], readout, []));
     }
 
     [Fact]
@@ -163,8 +198,8 @@ public sealed class AssistantTests
         Assert.Equal(new AssistantReply("Deleting.", null, null), AssistantRules.Read("""{"say":"Deleting.","action":"files/delete-all","done":"Gone"}""", allowed));
         Assert.Equal(new AssistantReply("Just words", null, null), AssistantRules.Read("Just words", allowed));
         Assert.Equal(new AssistantReply("{broken", null, null), AssistantRules.Read("{broken", allowed));
-        Assert.Equal("Switch output to Headphones?", AssistantRules.Question(new("k", "Switch output to Headphones", "Zap", () => Task.CompletedTask)));
-        Assert.Equal("Switch", AssistantRules.Verb(new("k", "Switch output to Headphones", "Zap", () => Task.CompletedTask)));
+        Assert.Equal("Keep awake?", AssistantRules.Question(new("k", "Keep awake", "Zap", () => Task.CompletedTask)));
+        Assert.Equal("Keep", AssistantRules.Verb(new("k", "Keep awake", "Zap", () => Task.CompletedTask)));
         Assert.Equal("Start", AssistantRules.Verb(new("k", "Capture region", "Zap", () => Task.CompletedTask) { Verb = "Start" }));
         Assert.Equal("C: 212 GB free of 953 GB", AssistantRules.Drive(@"C:\", 227_633_266_688, 1_023_275_892_736));
     }
@@ -194,16 +229,16 @@ public sealed class AssistantTests
         f.In.Heard!("switch my sound");
         Assert.Equal("switch my sound", f.Model.Question);
         f.In.Final = "switch my sound to the headphones";
-        f.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"","action":"sound/output/headphones","done":"Output: Headphones"}"""));
+        f.Claude.Answers.Enqueue(new(AskState.Ok, $$"""{"say":"","action":"{{Headphones}}","done":"Output: Headphones"}"""));
         await f.Model.ReleaseAsync();
 
         Assert.Equal(AssistantState.Action, f.Model.State);
-        Assert.Equal("sound/output/headphones", f.Model.Proposed!.Key);
-        Assert.Contains("sound/output/headphones = Switch output to Headphones", f.Claude.Prompts[0]); // the value row from search
+        Assert.Equal(Headphones, f.Model.Proposed!.Key);
+        Assert.Contains(Headphones + " = Output to Headphones", f.Claude.Prompts[0]); // offered whatever the question's words
         Assert.Empty(f.Ran); // nothing runs before the press
 
         await f.Model.ConfirmAsync();
-        Assert.Equal(["sound/output/headphones"], f.Ran);
+        Assert.Equal([Headphones], f.Ran);
         Assert.Equal(AssistantState.Done, f.Model.State);
         Assert.Equal("Output: Headphones", f.Model.Done);
         Assert.Equal(["Output: Headphones"], f.Out.Said);
@@ -232,7 +267,7 @@ public sealed class AssistantTests
         Assert.Empty(f.Ran);
 
         f.FailRun = true;
-        f.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"","action":"capture/region"}"""));
+        f.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"","action":"screen-capture/region"}"""));
         await f.Model.AskAsync("take a capture");
         await f.Model.ConfirmAsync();
         Assert.Equal(AssistantState.Failed, f.Model.State);
@@ -248,6 +283,66 @@ public sealed class AssistantTests
         Assert.Equal(AssistantState.Answer, f.Model.State);
         Assert.Null(f.Model.Proposed);
         Assert.DoesNotContain("keep-awake/toggle", f.Claude.Prompts[0]);
+    }
+
+    [Fact]
+    public async Task Actions_turned_off_while_Claude_answers_or_the_card_shows_run_nothing()
+    {
+        var f = new Fixture();
+        f.Claude.Gate = new();
+        f.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"Keeping it awake.","action":"keep-awake/toggle"}"""));
+        var asking = f.Model.AskAsync("keep the pc awake");
+        f.Options = new(Actions: false); // while Claude answers
+        f.Claude.Gate.SetResult();
+        await asking;
+        Assert.Equal(AssistantState.Answer, f.Model.State);
+        Assert.Null(f.Model.Proposed);
+        await f.Model.ConfirmAsync();
+        Assert.Empty(f.Ran);
+
+        f.Options = new();
+        f.Claude.Gate = null;
+        f.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"","action":"keep-awake/toggle"}"""));
+        await f.Model.AskAsync("keep the pc awake");
+        Assert.Equal(AssistantState.Action, f.Model.State);
+        f.Options = new(Actions: false); // while the card shows
+        await f.Model.ConfirmAsync();
+        Assert.Empty(f.Ran);
+        Assert.NotEqual(AssistantState.Done, f.Model.State);
+    }
+
+    [Fact]
+    public async Task A_slow_action_finishing_after_the_notch_closed_or_a_new_question_changes_nothing()
+    {
+        var f = new Fixture();
+        f.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"","action":"keep-awake/toggle","done":"Keep awake: on"}"""));
+        await f.Model.AskAsync("keep the pc awake", spoken: true);
+        f.RunGate = new();
+        var running = f.Model.ConfirmAsync();
+        f.Model.Close();
+        f.RunGate.SetResult();
+        await running;
+        Assert.Equal(AssistantState.Closed, f.Model.State);
+        Assert.Empty(f.Out.Said);
+
+        f.RunGate = null;
+        f.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"","action":"keep-awake/toggle","done":"Keep awake: on"}"""));
+        await f.Model.AskAsync("keep the pc awake", spoken: true);
+        f.RunGate = new();
+        f.FailRun = true;
+        running = f.Model.ConfirmAsync();
+        f.RunGate = null;
+        f.FailRun = false;
+        f.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"212 GB free."}"""));
+        await f.Model.AskAsync("space on C");
+        Assert.Equal(AssistantState.Answer, f.Model.State);
+        f.Claude.Answers.Clear();
+        var gate = f.RunGateUsed!;
+        gate.SetResult();
+        await running;
+        Assert.Equal(AssistantState.Answer, f.Model.State); // the failure of the older action doesn't replace it
+        Assert.Equal("212 GB free.", f.Model.Answer);
+        Assert.DoesNotContain("Keep awake: on", f.Out.Said);
     }
 
     [Theory]
@@ -518,6 +613,7 @@ public sealed class ShellAssistantTests
             Assert.Null(module.AssistantHost!.Held);
             Assert.Empty(hub.Filters);
             Assert.Empty(module.AssistantVoices()); // a dev profile never reads Windows' voices
+            _ = new MacDesktopRows(module); // Settings › macOS shell builds, Assistant rows and all
 
             module.ApplyAsync(settings.Value with { Style = DesktopStyle.MacStyle }).GetAwaiter().GetResult();
             Assert.Equal(keys, module.AssistantHost.Held);
