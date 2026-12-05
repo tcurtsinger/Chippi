@@ -21,6 +21,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Features\Chippi.Features.MacDesktop\Chippi.Features.MacDesktop.csproj" />
+    <!-- Calculator's own Win32 menu, read and drawn as the bar does (CalculatorMenuTests). -->
+    <ProjectReference Include="..\..\src\Features\Chippi.Features.Calculator\Chippi.Features.Calculator.csproj" />
   </ItemGroup>
 
 </Project>
