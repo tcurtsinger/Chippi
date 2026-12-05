@@ -63,6 +63,19 @@ public sealed class SpotlightTests
     });
 
     [Fact]
+    public void A_reopen_is_filled_before_any_layout_or_show() => WpfTestThread.Run(() =>
+    {
+        // Noor, #403: a page opens already filled. The rows, the chips and the preview are made by Open itself, before the window shows.
+        using var rig = new Rig();
+        rig.Type("vis");
+        rig.View.Close();
+        rig.View.Open();
+        Assert.NotEmpty(rig.View.Shown);
+        Assert.NotNull(rig.View.Selected);
+        Assert.Contains(rig.View.Groups, g => g.Title == "Chippi");
+    });
+
+    [Fact]
     public void A_reopen_places_its_glass_at_the_new_height_not_the_last_open_s() => WpfTestThread.Run(() =>
     {
         // Quinn, #403: a plain measure of the hidden view kept the last open's height, and the glass took it.

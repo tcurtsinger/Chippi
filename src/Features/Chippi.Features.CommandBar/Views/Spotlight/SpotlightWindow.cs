@@ -119,11 +119,19 @@ internal sealed class SpotlightWindow : Window
         new WindowInteropHelper(this).EnsureHandle();
         // The glass takes the height just measured: the view's laid-out height is still the last open's until the window lays it out.
         _glass?.Place(_hwnd, OpeningFrame(_monitor, _scale, View), SpotlightView.Radius * _scale, show: false);
+        // With the glass the content is whole from the start, never faded: a fade over the glass is a blank box. The window's first drawn frame
+        // stays invisible, since a reopen drew the panel once with its new rows not yet in place (Lux's frame 006, #403); the filled panel
+        // shows on the next, and the glass a frame after it, so it never sits blank behind it.
+        Opacity = _glass is null ? 1 : 0;
         Show();
-        // With the glass, the content is whole from its first frame and the glass shows once that frame is drawn: shown with the window, the
-        // glass sat blank until WPF drew the results, and a fade over it is a blank box too (Lux's Sandbox recording, #403).
         if (_glass is not null)
-            _drawn.Run(() => { if (IsOpen) { PlaceGlass(); _glass?.Reveal(); } });
+            _drawn.Run(() =>
+            {
+                if (!IsOpen)
+                    return;
+                Opacity = 1;
+                _drawn.Run(() => { if (IsOpen) { PlaceGlass(); _glass?.Reveal(); } });
+            });
         if (_hwnd != 0 && ForegroundRight.Take(_hwnd))
             Activate();
         View.Field.Focus();
