@@ -83,6 +83,19 @@ public sealed class FirstFrameTests
     });
 
     [Fact]
+    public void Over_the_glass_Launchpad_is_whole_before_it_shows_and_without_it_it_fades() => IconStyleTests.OnSta(() =>
+    {
+        // Lux's Sandbox recording, #403: the glass shows after the first frame, so that frame must hold the whole grid, never a clear one.
+        var view = new Border();
+        view.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.Zero));
+        LaunchpadWindow.StartFade(view, reduced: false, glass: true);
+        Assert.Equal(1, view.Opacity);
+        Assert.False(view.HasAnimatedProperties);
+        LaunchpadWindow.StartFade(view, reduced: false, glass: false);
+        Assert.Equal(0, view.Opacity);
+    });
+
+    [Fact]
     public void Control_Center_starts_rolled_up_and_whole_only_with_reduced_motion() => IconStyleTests.OnSta(() =>
     {
         var rig = new ControlCenterViewTests.Rig();
