@@ -49,16 +49,18 @@ public static class NcPlacement
     public static double Slide(double t) => 380 * Math.Pow(1 - Math.Clamp(t, 0, 1), 3);
 
     /// <summary>
-    /// The glass's shape: each card's rectangle in the view's own coordinates (before its slide), cut to the viewport, in physical pixels
-    /// relative to the glass window. The slide moves the glass window once (<see cref="GlassBounds"/>), never the pieces.
+    /// The glass's shape: each card's rectangle in the view's own coordinates (before its slide), in physical pixels relative to the glass
+    /// window, which the slide moves (<see cref="GlassBounds"/>). The content window doesn't move: a card slid past its right edge is cut
+    /// there, so each piece is cut to what shows of it, where it shows, and no glass hangs past the panel.
     /// </summary>
-    public static List<Rect> GlassPieces(IEnumerable<Rect> cards, Size viewport, double scale)
+    public static List<Rect> GlassPieces(IEnumerable<Rect> cards, Size viewport, double offset, double scale)
     {
         var pieces = new List<Rect>();
+        var shows = new Rect(-offset, 0, viewport.Width, viewport.Height); // the content window, in the slid view's coordinates
         foreach (var card in cards)
         {
             var at = card;
-            at.Intersect(new Rect(viewport));
+            at.Intersect(shows);
             if (!at.IsEmpty && at.Width > 0 && at.Height > 0)
                 pieces.Add(new Rect(at.X * scale, at.Y * scale, at.Width * scale, at.Height * scale));
         }
@@ -246,7 +248,7 @@ internal sealed class NotificationCenterWindow : Window, INcSurface
             try { cards.Add(piece.TransformToAncestor(View).TransformBounds(new Rect(piece.RenderSize))); }
             catch (InvalidOperationException) { }
         }
-        var pieces = NcPlacement.GlassPieces(cards, new Size(View.ActualWidth, View.ActualHeight), _scale);
+        var pieces = NcPlacement.GlassPieces(cards, new Size(View.ActualWidth, View.ActualHeight), _offset, _scale);
         _glass.PlacePieces(_hwnd, NcPlacement.GlassBounds(_column, _offset, _scale), pieces, NcView.CardRadius * _scale, show && IsVisible);
     }
 

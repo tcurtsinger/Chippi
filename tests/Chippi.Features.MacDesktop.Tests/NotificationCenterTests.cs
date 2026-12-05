@@ -251,24 +251,35 @@ public sealed class NcPlacementTests
 public sealed class NcGlassTests
 {
     [Fact]
-    public void Halfway_through_the_slide_the_glass_sits_right_under_its_card()
+    public void Halfway_through_the_slide_the_glass_covers_only_what_shows_of_each_card()
     {
         const double scale = 1.5;
         var column = NcPlacement.Column(new System.Windows.Rect(0, 36, 2880, 1584), scale);
-        double offset = NcPlacement.Slide(0.5);
-        var card = new System.Windows.Rect(0, 40, 360, 120); // in the view's own coordinates, as TransformToAncestor gives it
+        double offset = NcPlacement.Slide(0.5); // 47.5: every card crosses the panel's right edge
+        var card = new System.Windows.Rect(10, 40, 340, 120); // in the view's own coordinates, as TransformToAncestor gives it
         var bounds = NcPlacement.GlassBounds(column, offset, scale);
-        var piece = Assert.Single(NcPlacement.GlassPieces([card], new System.Windows.Size(360, 800), scale));
+        var piece = Assert.Single(NcPlacement.GlassPieces([card], new System.Windows.Size(360, 800), offset, scale));
 
         var glass = new System.Windows.Rect(bounds.Left + piece.Left, bounds.Top + piece.Top, piece.Width, piece.Height);
-        var drawn = new System.Windows.Rect(column.Left + (card.Left + offset) * scale, column.Top + card.Top * scale, card.Width * scale, card.Height * scale);
-        Assert.Equal(drawn, glass);
+        // What the fixed content window shows of the slid card: from its slid left to the panel's right edge.
+        double left = column.Left + (card.Left + offset) * scale;
+        var visible = new System.Windows.Rect(left, column.Top + card.Top * scale, column.Right - left, card.Height * scale);
+        Assert.Equal(visible.Left, glass.Left, 6);
+        Assert.Equal(visible.Right, glass.Right, 6);
+        Assert.Equal(visible.Top, glass.Top, 6);
+        Assert.Equal(visible.Height, glass.Height, 6);
+        Assert.True(glass.Right <= column.Right + 1e-6);
+
+        // Early in the slide a card can be wholly past the edge: no glass at all.
+        Assert.Empty(NcPlacement.GlassPieces([card], new System.Windows.Size(360, 800), NcPlacement.Slide(0), scale));
+        // Settled, the glass is the whole card.
+        Assert.Equal([new System.Windows.Rect(15, 60, 510, 180)], NcPlacement.GlassPieces([card], new System.Windows.Size(360, 800), 0, scale));
     }
 
     [Fact]
     public void Only_what_shows_in_the_viewport_gets_glass()
     {
-        var pieces = NcPlacement.GlassPieces([new(0, 700, 360, 200), new(0, 900, 360, 50)], new System.Windows.Size(360, 800), 1);
+        var pieces = NcPlacement.GlassPieces([new(0, 700, 360, 200), new(0, 900, 360, 50)], new System.Windows.Size(360, 800), 0, 1);
         Assert.Equal([new System.Windows.Rect(0, 700, 360, 100)], pieces);
     }
 }
