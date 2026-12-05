@@ -27,6 +27,19 @@ public interface INotificationSource
     bool Remove(uint id);
 }
 
+/// <summary>
+/// Notification Center's source in dev profiles and tests: allowed and empty, removing nothing. Nothing reads Travis's real notifications
+/// unless he approves the run (CHIPPI_NOTIFICATIONS_LIVE=1).
+/// </summary>
+public sealed class QuietNotifications : INotificationSource
+{
+    public Task<NcAccess> AccessAsync() => Task.FromResult(NcAccess.Allowed);
+
+    public Task<IReadOnlyList<Note>> ReadAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<Note>>([]);
+
+    public bool Remove(uint id) => false;
+}
+
 /// <summary>One app's notifications, newest first.</summary>
 public sealed record NoteGroup(string AppId, string AppName, IReadOnlyList<Note> Notes)
 {

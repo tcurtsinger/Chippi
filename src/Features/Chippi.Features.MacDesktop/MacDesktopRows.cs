@@ -44,6 +44,8 @@ public sealed class MacDesktopRows : UserControl
     private readonly FrameworkElement? _foldersRow;
     private readonly ShortcutSetting _launchpadKeys;
     private readonly ToggleButton _launchpadTile = Switch("Dock tile");
+    private readonly ToggleButton _ncUnread = Switch("Unread count");
+    private readonly ComboBox _ncZone = SettingsLayout.Combo([.. ClockZones.Select(z => ZoneLabel(z))]);
     private readonly Button _resetLayout = new() { Content = "Reset", VerticalAlignment = VerticalAlignment.Center };
     private readonly FrameworkElement _launchpadRows;
     private readonly ToggleButton _preview = Switch("Preview pane"), _modes = Switch("Modes");
@@ -120,6 +122,14 @@ public sealed class MacDesktopRows : UserControl
         _resetLayout.SetResourceReference(StyleProperty, "SecondaryButtonStyle");
         AutomationProperties.SetName(_resetLayout, "Reset layout");
         _resetLayout.Click += (_, _) => ShowFailure(module.ResetLaunchpad());
+        _ncUnread.Checked += (_, _) => { if (!_updating) ShowFailure(module.SetNotifications(s => s with { NcUnreadCount = true })); };
+        _ncUnread.Unchecked += (_, _) => { if (!_updating) ShowFailure(module.SetNotifications(s => s with { NcUnreadCount = false })); };
+        AutomationProperties.SetName(_ncZone, "Clock widget");
+        _ncZone.SelectionChanged += (_, _) =>
+        {
+            if (!_updating && _ncZone.SelectedIndex >= 0)
+                ShowFailure(module.SetNotifications(s => s with { NcClockZone = ClockZones[_ncZone.SelectedIndex].Id }));
+        };
         _launchpadTile.Checked += (_, _) => { if (!_updating) ShowFailure(module.SetLaunchpadTile(true)); };
         _launchpadTile.Unchecked += (_, _) => { if (!_updating) ShowFailure(module.SetLaunchpadTile(false)); };
         _launchpadRows = new StackPanel
@@ -173,6 +183,10 @@ public sealed class MacDesktopRows : UserControl
                 SettingsLayout.Section("Force Quit"),
                 SettingsLayout.Card(
                     SettingsLayout.Row("Shortcut", _forceQuitKeys)),
+                SettingsLayout.Section("Notification Center"),
+                SettingsLayout.Card(
+                    SettingsLayout.Row("Unread count", _ncUnread),
+                    SettingsLayout.Row("Clock widget", _ncZone)),
             },
         };
         Hook(_desktops, on => s => s with { MissionDesktops = on });
@@ -341,6 +355,9 @@ public sealed class MacDesktopRows : UserControl
             Dim(_dockRows, s.IsMac && s.Dock);
             _launchpadKeys.Show(s.LaunchpadShortcut, _module.LaunchpadShortcutError);
             Set(_launchpadTile, s.LaunchpadTile);
+            Set(_ncUnread, s.NcUnreadCount);
+            int zone = ClockZones.ToList().FindIndex(z => z.Id == (s.NcClockZone ?? TimeZoneInfo.Utc.Id));
+            _ncZone.SelectedIndex = zone < 0 ? 0 : zone;
             _resetLayout.IsEnabled = s.LaunchpadOrder is not null;
             Dim(_launchpadRows, s.IsMac);
             RefreshCorners(s);
@@ -642,7 +659,12 @@ public sealed class MacDesktopRows : UserControl
     // ----- Mission Control and hot corners -----
 
     /// <summary>What each corner can run, in <see cref="CornerAction"/>'s order.</summary>
-    internal static readonly string[] CornerNames = ["None", "Mission Control", "Show desktop", "Launchpad", "Spotlight", "Control Center", "Lock screen", "Sleep display"];
+    /// <summary>The Clock widget's zones: Windows' own list, UTC first.</summary>
+    internal static readonly IReadOnlyList<TimeZoneInfo> ClockZones = [TimeZoneInfo.Utc, .. TimeZoneInfo.GetSystemTimeZones().Where(z => z.Id != TimeZoneInfo.Utc.Id)];
+
+    private static string ZoneLabel(TimeZoneInfo zone) => zone == TimeZoneInfo.Utc ? "UTC" : zone.DisplayName;
+
+    internal static readonly string[] CornerNames = ["None", "Mission Control", "Show desktop", "Launchpad", "Spotlight", "Control Center", "Lock screen", "Sleep display", "Notification Center"];
 
     internal static readonly int[] CornerDelays = [0, 100, 250, 500, 1000];
 

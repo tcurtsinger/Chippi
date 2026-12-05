@@ -108,8 +108,8 @@ public sealed class NcView : Border
     /// <summary>"Open settings" on Notifications off.</summary>
     public event Action? OpenSettings;
 
-    /// <summary>"Clear all": the window asks first.</summary>
-    public event Action? ClearAllRequested;
+    /// <summary>"Clear all", with its chip to ask beside: the window asks first.</summary>
+    public event Action<FrameworkElement>? ClearAllRequested;
 
     /// <summary>Edit widgets ended with this list to save.</summary>
     public event Action<IReadOnlyList<string>>? WidgetsSaved;
@@ -234,7 +234,8 @@ public sealed class NcView : Border
         if (_model.Groups.Count > 1 || _model.Groups[0].IsStack)
         {
             var head = new DockPanel { Margin = new Thickness(6, 0, 6, 0), LastChildFill = false };
-            var all = Chip("Clear all", () => ClearAllRequested?.Invoke());
+            Button? all = null;
+            all = Chip("Clear all", () => ClearAllRequested?.Invoke(all!));
             DockPanel.SetDock(all, System.Windows.Controls.Dock.Right);
             head.Children.Add(all);
             Add(head);

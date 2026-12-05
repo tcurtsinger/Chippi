@@ -209,3 +209,23 @@ public sealed class NcWidgetTests
         Assert.Equal([NcWidgets.Calendar, NcWidgets.System], NcWidgets.Showing([NcWidgets.Calendar, NcWidgets.Calendar, "weather", NcWidgets.System], All));
     }
 }
+
+public sealed class NcPlacementTests
+{
+    [Fact]
+    public void TheColumnSitsUnderTheBarsRightEndAndTheSlideEasesIn()
+    {
+        var work = new System.Windows.Rect(0, 48, 3840, 2112 - 48);
+        var column = NcPlacement.Column(work, 2);
+        Assert.Equal(new System.Windows.Rect(3840 - 20 - 720, 64, 720, 2112 - 20 - 64), column);
+
+        var narrow = NcPlacement.Column(new System.Windows.Rect(100, 0, 300, 400), 1);
+        Assert.Equal(100, narrow.Left);
+        Assert.True(NcPlacement.Column(new System.Windows.Rect(0, 0, 400, 10), 1).Height >= 1);
+
+        Assert.Equal(380, NcPlacement.Slide(0));
+        Assert.Equal(0, NcPlacement.Slide(1));
+        Assert.Equal(0, NcPlacement.Slide(2));
+        Assert.True(NcPlacement.Slide(0.5) < 380 / 2.0);
+    }
+}

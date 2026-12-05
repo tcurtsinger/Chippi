@@ -22,7 +22,7 @@ public sealed class NcViewTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 4, 15, 0, 0, TimeSpan.FromHours(-6));
 
-    internal static NcSources Sources(bool media = true) => new()
+    internal static NcSources Sources(bool media = true, bool light = false) => new()
     {
         Running = f => f is "system-monitor" or "agent-usage",
         System = () => new NcSystemReading(0.23, 0.61, 0.48),
@@ -35,7 +35,7 @@ public sealed class NcViewTests
                 Children =
                 {
                     new Border { Width = 52, Height = 52, CornerRadius = new CornerRadius(10), Background = new LinearGradientBrush(Color.FromRgb(0xFF, 0x7A, 0xA8), Color.FromRgb(0x2B, 0x1A, 0x4A), 60) },
-                    new TextBlock { Text = "Night Drive", Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = Brushes.White, FontSize = 13 },
+                    new TextBlock { Text = "Night Drive", Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = light ? Brushes.Black : Brushes.White, FontSize = 13 },
                 },
             },
         } : null,
@@ -70,7 +70,7 @@ public sealed class NcViewTests
         source ??= Fixture();
         var model = new NcModel(source);
         await model.RefreshAsync();
-        var view = new NcView(model, sources ?? Sources(), new CcPalette(light, blurred: true), widgets);
+        var view = new NcView(model, sources ?? Sources(light: light), new CcPalette(light, blurred: true), widgets);
         Lay(view);
         return (view, model, source);
     }
@@ -162,7 +162,7 @@ public sealed class NcViewTests
     {
         var (view, _, source) = await Open();
         int asked = 0;
-        view.ClearAllRequested += () => asked++;
+        view.ClearAllRequested += _ => asked++;
         Click(Find<Button>(view, "Clear all"));
         Assert.Equal(1, asked);
         Assert.Equal(5, source.Notes.Count); // nothing cleared until the question's Clear
