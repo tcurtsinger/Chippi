@@ -63,6 +63,12 @@ internal sealed class ProcessSource : IProcessSource
                     ushort length = *(ushort*)(entry + 56);
                     char* image = *(char**)(entry + 64);
                     int id = (int)*(nint*)(entry + 80);
+                    uint threads = *(uint*)(entry + 4);
+                    int parent = (int)*(nint*)(entry + 88);
+                    uint handles = *(uint*)(entry + 96);
+                    uint session = *(uint*)(entry + 100);
+                    long reads = *(long*)(entry + 232); // ReadTransferCount
+                    long writes = *(long*)(entry + 240); // WriteTransferCount
                     string file = length > 0 && image != null ? new string(image, 0, length / 2) : "";
                     if (id > 4 && file.Length > 0 && !Kernel.Contains(file))
                     {
@@ -71,7 +77,17 @@ internal sealed class ProcessSource : IProcessSource
                             cpu = Math.Clamp((time - before.Time) / capacity * 100, 0, 100);
                         seen[id] = (created, time);
                         var (name, path) = Name(id, file, tick);
-                        readings.Add(new ProcessReading(id, file.ToLowerInvariant(), name, path, cpu, (ulong)Math.Max(privateBytes, 0)));
+                        readings.Add(new ProcessReading(id, file.ToLowerInvariant(), name, path, cpu, (ulong)Math.Max(privateBytes, 0))
+                        {
+                            ParentId = parent,
+                            StartTime = created,
+                            CpuTime = TimeSpan.FromTicks(Math.Max(time, 0)),
+                            Threads = (int)threads,
+                            Handles = (int)handles,
+                            SessionId = (int)session,
+                            ReadBytes = (ulong)Math.Max(reads, 0),
+                            WriteBytes = (ulong)Math.Max(writes, 0),
+                        });
                     }
                     if (next == 0)
                         break;

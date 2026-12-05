@@ -75,7 +75,27 @@ public sealed record ThermalZoneReading(string Id, double TemperatureC);
 /// <param name="Path">The program file, for its icon; null when Windows doesn't say.</param>
 /// <param name="CpuPercent">Its share of every logical processor since the last sample, 0–100; null on its first sample.</param>
 /// <param name="PrivateBytes">Its active private working set, the memory Task Manager shows.</param>
-public sealed record ProcessReading(int Id, string App, string Name, string? Path, double? CpuPercent, ulong PrivateBytes);
+public sealed record ProcessReading(int Id, string App, string Name, string? Path, double? CpuPercent, ulong PrivateBytes)
+{
+    /// <summary>The parent's process ID as Windows recorded it at start (it may since have ended, or been reused).</summary>
+    public int ParentId { get; init; }
+
+    /// <summary>When it started, as a FILETIME: with <see cref="Id"/>, which process this is.</summary>
+    public long StartTime { get; init; }
+
+    /// <summary>Its user and kernel time since it started.</summary>
+    public TimeSpan CpuTime { get; init; }
+
+    public int Threads { get; init; }
+    public int Handles { get; init; }
+
+    /// <summary>The Windows session it runs in.</summary>
+    public int SessionId { get; init; }
+
+    /// <summary>Bytes read and written since it started: files, pipes and devices alike (disk-only figures need admin).</summary>
+    public ulong ReadBytes { get; init; }
+    public ulong WriteBytes { get; init; }
+}
 
 /// <summary>How a reading in a snapshot came out.</summary>
 public enum ReadingStatus
