@@ -115,15 +115,15 @@ internal sealed class SpotlightWindow : Window
         Place();
         // The first frame is the pop's (clear and a little small; whole with reduced motion), set while hidden, with the glass placed but
         // hidden and shown with the window (the last open's fade held the view at 1, so a reopen showed it whole for a frame).
-        StartPop(View, Motion.IsReduced);
+        StartPop(View, Motion.IsReduced, _glass is not null);
         new WindowInteropHelper(this).EnsureHandle();
         // The glass takes the height just measured: the view's laid-out height is still the last open's until the window lays it out.
         _glass?.Place(_hwnd, OpeningFrame(_monitor, _scale, View), SpotlightView.Radius * _scale, show: false);
         Show();
-        // With the glass, the first frame is drawn clear, then the glass and the whole content come in together: shown with the window, the
+        // With the glass, the content is whole from its first frame and the glass shows once that frame is drawn: shown with the window, the
         // glass sat blank until WPF drew the results, and a fade over it is a blank box too (Lux's Sandbox recording, #403).
         if (_glass is not null)
-            _drawn.Run(() => { if (IsOpen) { PlaceGlass(); _glass?.Reveal(); Pop(); } });
+            _drawn.Run(() => { if (IsOpen) { PlaceGlass(); _glass?.Reveal(); } });
         if (_hwnd != 0 && ForegroundRight.Take(_hwnd))
             Activate();
         View.Field.Focus();
@@ -186,6 +186,8 @@ internal sealed class SpotlightWindow : Window
     }
 
     /// <summary>The pop's first frame, before the window shows: the last fade taken off, clear and at 97% (whole with reduced motion).</summary>
+    internal static void StartPop(UIElement view, bool reduced, bool glass) => StartPop(view, reduced || glass);
+
     internal static void StartPop(UIElement view, bool reduced)
     {
         view.BeginAnimation(OpacityProperty, null);
@@ -200,15 +202,10 @@ internal sealed class SpotlightWindow : Window
         view.RenderTransform = new ScaleTransform(0.97, 0.97);
     }
 
-    /// <summary>The pop: in and up to full size. Over the glass the content is whole at once: the glass can neither fade nor grow with it.</summary>
+    /// <summary>The pop: in and up to full size; never over the glass, which can neither fade nor grow with it (whole from the first frame).</summary>
     private void Pop()
     {
         PlaceGlass();
-        if (_glass is not null)
-        {
-            StartPop(View, reduced: true);
-            return;
-        }
         if (Motion.IsReduced || View.RenderTransform is not ScaleTransform scale)
             return;
         var duration = TimeSpan.FromMilliseconds(PopMs);

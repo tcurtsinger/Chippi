@@ -48,6 +48,21 @@ public sealed class SpotlightTests
     });
 
     [Fact]
+    public void Over_the_glass_the_content_is_whole_before_the_window_shows_and_without_it_it_pops() => WpfTestThread.Run(() =>
+    {
+        // Quinn, #403: the glass shows after the first frame, so that frame must already hold the whole content, never a clear one.
+        var view = new Border();
+        view.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.Zero));
+        SpotlightWindow.StartPop(view, reduced: false, glass: true);
+        Assert.Equal(1, view.Opacity);
+        Assert.False(view.HasAnimatedProperties);
+        Assert.Same(Transform.Identity, view.RenderTransform);
+        SpotlightWindow.StartPop(view, reduced: false, glass: false);
+        Assert.Equal(0, view.Opacity);
+        Assert.IsType<ScaleTransform>(view.RenderTransform);
+    });
+
+    [Fact]
     public void A_reopen_places_its_glass_at_the_new_height_not_the_last_open_s() => WpfTestThread.Run(() =>
     {
         // Quinn, #403: a plain measure of the hidden view kept the last open's height, and the glass took it.
