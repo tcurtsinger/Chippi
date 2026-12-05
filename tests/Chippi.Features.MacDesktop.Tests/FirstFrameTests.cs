@@ -172,4 +172,29 @@ public sealed class FirstFrameTests
         }
         finally { module.StopAsync(default).GetAwaiter().GetResult(); }
     });
+
+    [Fact]
+    public void Launchpad_never_shows_its_grid_without_its_glass()
+    {
+        // Quinn, #403: the grid shown a frame before the glass is the grid over the desktop Lux caught on cold opens.
+        EventHandler? frames = null;
+        var drawn = new Chippi.UI.Controls.AfterFirstFrame(h => frames += h, h => frames -= h);
+        bool grid = false, glass = false, open = true;
+        LaunchpadWindow.RevealTogether(drawn, () => open, () => grid = true, () => glass = true);
+        for (int step = 0; step < 4; step++)
+        {
+            Assert.False(grid && !glass, $"step {step}: the grid shows without its glass");
+            Assert.Equal(grid, glass);
+            frames?.Invoke(null, EventArgs.Empty);
+        }
+        Assert.True(grid && glass);
+
+        // Dismissed before its first frame: neither shows.
+        grid = glass = false;
+        LaunchpadWindow.RevealTogether(drawn, () => open, () => grid = true, () => glass = true);
+        open = false;
+        frames?.Invoke(null, EventArgs.Empty);
+        frames?.Invoke(null, EventArgs.Empty);
+        Assert.False(grid || glass);
+    }
 }

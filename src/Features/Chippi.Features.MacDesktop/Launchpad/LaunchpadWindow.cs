@@ -82,6 +82,16 @@ internal sealed class LaunchpadWindow : Window
         new WindowInteropHelper(this).EnsureHandle();
     }
 
+    /// <summary>Once the first frame is drawn (invisible), the grid and its glass in the same step: no frame shows one without the other.</summary>
+    internal static void RevealTogether(Chippi.UI.Controls.AfterFirstFrame drawn, Func<bool> open, Action grid, Action glass) =>
+        drawn.Run(() =>
+        {
+            if (!open())
+                return;
+            glass();
+            grid();
+        });
+
     /// <summary>The glass exists (tests: made before the first open). False also with transparency effects off.</summary>
     internal bool HasGlass => _glass is not null;
 
@@ -109,18 +119,12 @@ internal sealed class LaunchpadWindow : Window
         StartFade(View, Motion.IsReduced, _glass is not null);
         new WindowInteropHelper(this).EnsureHandle();
         _glass?.Place(_hwnd, area.Monitor, 0, show: false);
-        // As Spotlight does: the first drawn frame stays invisible (a cold one is slow, and the grid sat over the desktop until the glass came,
-        // Lux's cold opens, #403), the grid shows on the next, and the glass a frame after it.
+        // The first drawn frame stays invisible (a cold one is slow), then the grid and the glass show together, never the grid over the desktop
+        // without its glass (Lux's cold opens, #403).
         Opacity = _glass is null ? 1 : 0;
         Show();
-        if (_glass is not null)
-            _drawn.Run(() =>
-            {
-                if (!IsOpen)
-                    return;
-                Opacity = 1;
-                _drawn.Run(() => { if (IsOpen) _glass?.Reveal(); });
-            });
+        if (_glass is { } glass)
+            RevealTogether(_drawn, () => IsOpen, () => Opacity = 1, glass.Reveal);
         if (_hwnd != 0 && ForegroundRight.Take(_hwnd))
             Activate();
         View.Field.Focus();
