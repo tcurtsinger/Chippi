@@ -416,6 +416,9 @@ public sealed class MacDesktopModule : IFeatureModule
             _launchpadWindow?.Dismiss(giveBack: false);
             _missionWindow?.Dismiss(giveBack: false);
         }
+        else if (_launchpadWindow is null)
+            // Made hidden once things settle, so the first open by the shortcut finds the window and its glass ready.
+            _dispatcher?.BeginInvoke(DispatcherPriority.ApplicationIdle, () => { if (Settings.IsMac) PrepareLaunchpad(); });
         _launchpadKey?.Sync();
         _missionKey?.Sync();
         _forceQuitKey?.Sync();
@@ -444,8 +447,7 @@ public sealed class MacDesktopModule : IFeatureModule
         if (_launchpad is not { } model || _shell is null || !Settings.IsMac)
             return;
         WarmLaunchpad();
-        _launchpadWindow ??= new LaunchpadWindow(model, (app, pixels) => LaunchpadIcon(app, pixels));
-        _launchpadWindow.Toggle();
+        _launchpadWindow!.Toggle();
     }
 
     /// <summary>
@@ -456,6 +458,7 @@ public sealed class MacDesktopModule : IFeatureModule
     {
         if (_launchpad is not { } model)
             return;
+        PrepareLaunchpad();
         if (model.Apps.Count == 0 && AppNames.Catalog.Apps.Count > 0)
             model.SetApps(LaunchpadLayout.From(AppNames.Catalog.Apps));
         else if (AppNames.Catalog.Apps.Count == 0)
@@ -463,6 +466,16 @@ public sealed class MacDesktopModule : IFeatureModule
         int pixels = (int)Math.Round(LaunchpadView.IconSize * (Native.Area(Chippi.UI.Displays.DisplayCatalog.Main)?.Scale ?? 1));
         foreach (var app in LaunchpadLayout.Page(model.Apps, 0))
             _ = LaunchpadIcon(app, pixels);
+    }
+
+    /// <summary>Launchpad's window and its glass, made hidden ahead of the press, so a first open is as quick as the next (Lux's cold opens, #403).</summary>
+    internal LaunchpadWindow? PrepareLaunchpad()
+    {
+        if (_launchpad is not { } model)
+            return null;
+        _launchpadWindow ??= new LaunchpadWindow(model, (app, pixels) => LaunchpadIcon(app, pixels));
+        _launchpadWindow.Prepare();
+        return _launchpadWindow;
     }
 
     /// <summary>An app's icon through its Start menu entry (<see cref="LaunchpadLayout.IconPath"/>); <paramref name="load"/> stands in for Windows' reader in tests.</summary>

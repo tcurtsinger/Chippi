@@ -32,6 +32,68 @@ public sealed class SpotlightTests
     // ----- The grouped search -----
 
     [Fact]
+    public void The_pop_starts_clear_and_small_before_the_window_shows_even_after_a_fade_that_held_it_whole() => WpfTestThread.Run(() =>
+    {
+        // Travis, 2026-12-04: windows flashed whole before opening. The last open's fade holds 1, which outranks a value set later.
+        var view = new Border();
+        view.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.Zero));
+        SpotlightWindow.StartPop(view, reduced: false);
+        Assert.Equal(0, view.Opacity);
+        Assert.False(view.HasAnimatedProperties);
+        var scale = Assert.IsType<ScaleTransform>(view.RenderTransform);
+        Assert.Equal((0.97, 0.97), (scale.ScaleX, scale.ScaleY));
+        SpotlightWindow.StartPop(view, reduced: true);
+        Assert.Equal(1, view.Opacity);
+        Assert.Same(Transform.Identity, view.RenderTransform);
+    });
+
+    [Fact]
+    public void Over_the_glass_the_content_is_whole_before_the_window_shows_and_without_it_it_pops() => WpfTestThread.Run(() =>
+    {
+        // Quinn, #403: the glass shows after the first frame, so that frame must already hold the whole content, never a clear one.
+        var view = new Border();
+        view.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.Zero));
+        SpotlightWindow.StartPop(view, reduced: false, glass: true);
+        Assert.Equal(1, view.Opacity);
+        Assert.False(view.HasAnimatedProperties);
+        Assert.Same(Transform.Identity, view.RenderTransform);
+        SpotlightWindow.StartPop(view, reduced: false, glass: false);
+        Assert.Equal(0, view.Opacity);
+        Assert.IsType<ScaleTransform>(view.RenderTransform);
+    });
+
+    [Fact]
+    public void A_reopen_is_filled_before_any_layout_or_show() => WpfTestThread.Run(() =>
+    {
+        // Noor, #403: a page opens already filled. The rows, the chips and the preview are made by Open itself, before the window shows.
+        using var rig = new Rig();
+        rig.Type("vis");
+        rig.View.Close();
+        rig.View.Open();
+        Assert.NotEmpty(rig.View.Shown);
+        Assert.NotNull(rig.View.Selected);
+        Assert.Contains(rig.View.Groups, g => g.Title == "Chippi");
+    });
+
+    [Fact]
+    public void A_reopen_places_its_glass_at_the_new_height_not_the_last_open_s() => WpfTestThread.Run(() =>
+    {
+        // Quinn, #403: a plain measure of the hidden view kept the last open's height, and the glass took it.
+        using var rig = new Rig();
+        rig.Type("vis");
+        double tall = rig.View.ActualHeight;
+        rig.View.Close();
+        // The preview column's fixed height would hold the reopen as tall: off, one row is short.
+        Assert.True(rig.Module.SetSpotlightPreview(false));
+        rig.View.Open("zzqx");
+        SpotlightWindow.MeasureFresh(rig.View);
+        double fresh = rig.View.DesiredSize.Height;
+        Assert.True(fresh < tall, $"fixture: the reopen ({fresh}) should be shorter than the last open ({tall})");
+        var first = SpotlightWindow.OpeningFrame(new Rect(0, 0, 2880, 1620), 1.5, rig.View);
+        Assert.Equal(fresh * 1.5, first.Height, 3);
+    });
+
+    [Fact]
     public void Typing_groups_the_results_under_a_top_hit_and_their_kinds_with_the_web_last() => WpfTestThread.Run(() =>
     {
         using var rig = new Rig();

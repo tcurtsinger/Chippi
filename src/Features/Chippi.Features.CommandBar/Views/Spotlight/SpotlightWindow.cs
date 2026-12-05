@@ -33,6 +33,7 @@ internal sealed class SpotlightWindow : Window
     private readonly CommandBarModule _module;
     private readonly uint _self = (uint)Environment.ProcessId;
     private AcrylicBackdrop? _glass;
+    private readonly AfterFirstFrame _drawn = new();
     private nint _hwnd, _before;
     private Rect _monitor;
     private double _scale = 1;
@@ -112,13 +113,32 @@ internal sealed class SpotlightWindow : Window
         IsOpen = true;
         View.Open(text);
         Place();
+        // The first frame is the pop's (clear and a little small; whole with reduced motion), set while hidden, with the glass placed but
+        // hidden and shown with the window (the last open's fade held the view at 1, so a reopen showed it whole for a frame).
+        StartPop(View, Motion.IsReduced, _glass is not null);
+        new WindowInteropHelper(this).EnsureHandle();
+        // The glass takes the height just measured: the view's laid-out height is still the last open's until the window lays it out.
+        _glass?.Place(_hwnd, OpeningFrame(_monitor, _scale, View), SpotlightView.Radius * _scale, show: false);
+        // With the glass the content is whole from the start, never faded: a fade over the glass is a blank box. The window's first drawn frame
+        // stays invisible, since a reopen drew the panel once with its new rows not yet in place (Lux's frame 006, #403); the filled panel
+        // shows on the next, and the glass a frame after it, so it never sits blank behind it.
+        Opacity = _glass is null ? 1 : 0;
         Show();
+        if (_glass is not null)
+            _drawn.Run(() =>
+            {
+                if (!IsOpen)
+                    return;
+                Opacity = 1;
+                _drawn.Run(() => { if (IsOpen) { PlaceGlass(); _glass?.Reveal(); } });
+            });
         if (_hwnd != 0 && ForegroundRight.Take(_hwnd))
             Activate();
         View.Field.Focus();
         Keyboard.Focus(View.Field);
         StartWatch();
-        Pop();
+        if (_glass is null)
+            Pop();
         Log.Info($"Spotlight: opened in {timer.Elapsed.TotalMilliseconds:0} ms");
     }
 
@@ -135,19 +155,33 @@ internal sealed class SpotlightWindow : Window
         Height = height;
         _canvas.Width = width;
         _canvas.Height = height;
-        View.Measure(new Size(View.FrameWidth, double.PositiveInfinity));
+        MeasureFresh(View);
         Canvas.SetLeft(View, (width - View.FrameWidth) / 2);
         Canvas.SetTop(View, Room);
     }
 
     /// <summary>The frame's rectangle in physical pixels.</summary>
-    private Rect FrameRect()
+    private Rect FrameRect() => Frame(_monitor, _scale, View.FrameWidth, View.ActualHeight > 0 ? View.ActualHeight : View.DesiredSize.Height);
+
+    /// <summary>
+    /// Lays out the view's new results while the window is hidden. A changed row marks only itself until a layout pass, so a plain measure of
+    /// the view keeps the last open's height (Quinn, #403); the pass brings its size and laid-out height up to date before the glass is placed.
+    /// </summary>
+    internal static void MeasureFresh(SpotlightView view)
+    {
+        view.Measure(new Size(view.FrameWidth, double.PositiveInfinity));
+        view.UpdateLayout();
+    }
+
+    /// <summary>The frame's rectangle as it opens, from the height just measured (tests: never the last open's laid-out height).</summary>
+    internal static Rect OpeningFrame(Rect monitor, double scale, SpotlightView view) => Frame(monitor, scale, view.FrameWidth, view.DesiredSize.Height);
+
+    private static Rect Frame(Rect monitor, double scale, double frameWidth, double height)
     {
         double width = SpotlightView.AppsWidth + 2 * Room;
-        double left = _monitor.Left + (_monitor.Width - width * _scale) / 2 + (width - View.FrameWidth) / 2 * _scale;
-        double top = _monitor.Top + FromTop * _scale;
-        double height = View.ActualHeight > 0 ? View.ActualHeight : View.DesiredSize.Height;
-        return new Rect(left, top, View.FrameWidth * _scale, height * _scale);
+        double left = monitor.Left + (monitor.Width - width * scale) / 2 + (width - frameWidth) / 2 * scale;
+        double top = monitor.Top + FromTop * scale;
+        return new Rect(left, top, frameWidth * scale, height * scale);
     }
 
     private void PlaceGlass()
@@ -155,21 +189,33 @@ internal sealed class SpotlightWindow : Window
         if (!IsOpen)
             return;
         Canvas.SetLeft(View, (SpotlightView.AppsWidth + 2 * Room - View.FrameWidth) / 2);
-        _glass?.Place(_hwnd, FrameRect(), SpotlightView.Radius * _scale);
+        // Never shows the glass: a layout during Show would reveal it before the window; Open reveals it with the window.
+        _glass?.Place(_hwnd, FrameRect(), SpotlightView.Radius * _scale, show: false);
     }
 
+    /// <summary>The pop's first frame, before the window shows: the last fade taken off, clear and at 97% (whole with reduced motion).</summary>
+    internal static void StartPop(UIElement view, bool reduced, bool glass) => StartPop(view, reduced || glass);
+
+    internal static void StartPop(UIElement view, bool reduced)
+    {
+        view.BeginAnimation(OpacityProperty, null);
+        if (reduced)
+        {
+            view.Opacity = 1;
+            view.RenderTransform = Transform.Identity;
+            return;
+        }
+        view.Opacity = 0;
+        view.RenderTransformOrigin = new Point(0.5, 0.2);
+        view.RenderTransform = new ScaleTransform(0.97, 0.97);
+    }
+
+    /// <summary>The pop: in and up to full size; never over the glass, which can neither fade nor grow with it (whole from the first frame).</summary>
     private void Pop()
     {
         PlaceGlass();
-        if (Motion.IsReduced)
-        {
-            View.Opacity = 1;
-            View.RenderTransform = Transform.Identity;
+        if (Motion.IsReduced || View.RenderTransform is not ScaleTransform scale)
             return;
-        }
-        var scale = new ScaleTransform(0.97, 0.97);
-        View.RenderTransformOrigin = new Point(0.5, 0.2);
-        View.RenderTransform = scale;
         var duration = TimeSpan.FromMilliseconds(PopMs);
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         View.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = ease });
@@ -208,11 +254,14 @@ internal sealed class SpotlightWindow : Window
         IsOpen = false;
         ClosedByPressAt = null; // a press outside sets it again just after
         _watch?.Stop();
+        _drawn.Cancel();
         View.Close();
         if (giveBack && _before != 0 && GetForegroundWindow() == _hwnd)
             SetForegroundWindow(_before);
         _glass?.Hide();
         Hide();
+        // The hidden window keeps its last frame and Windows would show it again on the next open: cleared.
+        RetainedFrame.Clear(_hwnd);
         Target = null;
     }
 

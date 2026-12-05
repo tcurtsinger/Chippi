@@ -62,7 +62,11 @@ internal sealed class DockPreview : Window
         SizeToContent = SizeToContent.WidthAndHeight;
         SourceInitialized += (_, _) => _hwnd = Native.MakeNoActivate(this);
         MouseLeave += (_, _) => Dispatcher.BeginInvoke(() => { if (!IsMouseOver) Close(); });
-        ContentRendered += (_, _) => PlaceAndDraw();
+        ContentRendered += (_, _) =>
+        {
+            Place(new Size(ActualWidth, ActualHeight)); // placed before it showed; this only corrects a size the first layout changed
+            Draw();
+        };
         Closed += (_, _) => { foreach (var (preview, _) in _slots) preview?.Dispose(); };
     }
 
@@ -90,22 +94,55 @@ internal sealed class DockPreview : Window
         return slot;
     }
 
-    /// <summary>Hangs the card over the icon, inside the display, then has Windows draw each window into its slot.</summary>
-    private void PlaceAndDraw()
+    /// <summary>
+    /// Shows the card already hung over its icon: measured and placed while hidden, so Windows never draws it where it puts a new window
+    /// (Travis, 2026-12-04: stacks flashed mid-screen; the preview opened the same way).
+    /// </summary>
+    public new void Show()
+    {
+        if (Content is FrameworkElement card)
+            card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle(); // SourceInitialized sets _hwnd, hidden
+        if (Content is FrameworkElement measured)
+            Place(measured.DesiredSize);
+        base.Show();
+    }
+
+    private Rect _placed;
+
+    /// <summary>Hangs the card, <paramref name="size"/> in DIPs, over the icon, inside the display; nothing when it's already there.</summary>
+    private void Place(Size size)
+    {
+        if (_hwnd == 0 || size.Width <= 0 || size.Height <= 0)
+            return;
+        var monitor = Native.Area(Native.MonitorFromPoint(new Native.Point { X = (int)_anchor.X, Y = (int)_anchor.Y }, Native.MonitorDefaultToNearest))?.Monitor;
+        var bounds = Bounds(size, _anchor, _edge, _scale, monitor);
+        if (bounds == _placed)
+            return;
+        _placed = bounds;
+        Native.Place(_hwnd, bounds);
+    }
+
+    /// <summary>Where the card goes, in physical pixels, for <paramref name="size"/> in DIPs (its shadow room included). Pure, so the tests check it.</summary>
+    internal static Rect Bounds(Size size, Point anchor, MacDesktop.DockEdge edge, double scale, Rect? monitor)
+    {
+        double width = size.Width * scale, height = size.Height * scale;
+        var bounds = edge switch
+        {
+            MacDesktop.DockEdge.Left => new Rect(anchor.X, anchor.Y - height / 2, width, height),
+            MacDesktop.DockEdge.Right => new Rect(anchor.X - width, anchor.Y - height / 2, width, height),
+            _ => new Rect(anchor.X - width / 2, anchor.Y - height + ShadowRoom * scale - 6 * scale, width, height),
+        };
+        if (monitor is { } m)
+            bounds.X = Math.Clamp(bounds.X, m.Left, Math.Max(m.Left, m.Right - width));
+        return bounds;
+    }
+
+    /// <summary>Has Windows draw each window into its slot, once the card is laid out.</summary>
+    private void Draw()
     {
         if (_hwnd == 0)
             return;
-        double width = ActualWidth * _scale, height = ActualHeight * _scale;
-        var monitor = Native.Area(Native.MonitorFromPoint(new Native.Point { X = (int)_anchor.X, Y = (int)_anchor.Y }, Native.MonitorDefaultToNearest));
-        var bounds = _edge switch
-        {
-            MacDesktop.DockEdge.Left => new Rect(_anchor.X, _anchor.Y - height / 2, width, height),
-            MacDesktop.DockEdge.Right => new Rect(_anchor.X - width, _anchor.Y - height / 2, width, height),
-            _ => new Rect(_anchor.X - width / 2, _anchor.Y - height + ShadowRoom * _scale - 6 * _scale, width, height),
-        };
-        if (monitor is { } m)
-            bounds.X = Math.Clamp(bounds.X, m.Monitor.Left, Math.Max(m.Monitor.Left, m.Monitor.Right - width));
-        Native.Place(_hwnd, bounds);
         for (int i = 0; i < _slots.Count; i++)
         {
             var slot = _slots[i].Slot;
