@@ -29,8 +29,11 @@ public sealed record CalcSum(string Line, double Answer);
 /// </summary>
 public sealed class CalcKeys
 {
-    // A number in the sum: what the engine reads and what the line shows.
-    private sealed record Entry(string Engine, string Shown, double Value, string? Typed);
+    // A number in the sum: what the engine reads and what the line shows (Label, while it's the current number: a pasted or recalled sum's own text).
+    private sealed record Entry(string Engine, string Shown, double Value, string? Typed)
+    {
+        public string? Label { get; init; }
+    }
 
     private readonly Func<double> _random;
     private readonly StringBuilder _expr = new();
@@ -84,7 +87,10 @@ public sealed class CalcKeys
         {
             string line = _line.ToString();
             if (_entry is { Typed: null } entry)
-                line = line.Length == 0 ? entry.Shown : line + " " + entry.Shown;
+            {
+                string shown = entry.Label ?? entry.Shown;
+                line = line.Length == 0 ? shown : line + " " + shown;
+            }
             return line;
         }
     }
@@ -181,7 +187,7 @@ public sealed class CalcKeys
                 sum = sum.Replace(Format.NumberDecimalSeparator, ".");
             if (Chippi.Core.Calculation.Calculator.Evaluate(sum, Angles) is not { } value || !double.IsFinite(value))
                 return false;
-            Put(new Entry(Invariant(value), text, value, null));
+            Put(Number(value) with { Label = text });
         }
         Changed?.Invoke();
         return true;
@@ -195,7 +201,7 @@ public sealed class CalcKeys
     {
         if (IsError)
             Reset();
-        Put(Number(sum.Answer));
+        Put(Number(sum.Answer) with { Label = sum.Line });
         Changed?.Invoke();
     }
 

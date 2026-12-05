@@ -282,6 +282,9 @@ public sealed class KeysTests
         Assert.Equal(2, pad.History.Count);
         pad.Recall(pad.History[0]);
         Assert.Equal("84", pad.Display);
+        Assert.Equal("12 × 7", pad.Line);
+        Run("+1=", pad);
+        Assert.Equal("84 + 1", pad.Line); // in a new sum it's its answer
         pad.ClearHistory();
         Assert.Empty(pad.History);
     }

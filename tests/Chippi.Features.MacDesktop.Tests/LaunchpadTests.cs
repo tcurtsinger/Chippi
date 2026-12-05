@@ -104,6 +104,9 @@ public sealed class LaunchpadTests
         Assert.NotNull(icon);
         Assert.Equal(96, icon!.PixelWidth);
         Assert.Null(BundledApps.Icon(apps[1], 96));
+        var calculator = Assert.Single(BundledApps.Running(feature => feature == BundledApps.CalculatorFeature));
+        Assert.Equal("Calculator", calculator.Name);
+        Assert.Equal(48, BundledApps.Icon(calculator, 48)!.PixelWidth);
     });
 
     [Fact]
