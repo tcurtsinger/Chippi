@@ -11,6 +11,9 @@ public sealed record LaunchpadApp(string Name, string Key, string Target = "", s
 {
     /// <summary>A Store (packaged) app: it never runs as admin.</summary>
     public bool IsStore => Key.Contains('!', StringComparison.Ordinal);
+
+    /// <summary>A Chippi app (<see cref="BundledApps"/>): the command that opens it, by key; null for the Start menu's apps.</summary>
+    public string? Command { get; init; }
 }
 
 /// <summary>
@@ -23,9 +26,10 @@ public static class LaunchpadLayout
 
     private static readonly char[] Breaks = [' ', '-', '_', '.', '&', '(', ')', ',', ':', '/', '+'];
 
-    /// <summary>The Start menu's apps that can be opened by their id, one per id, uninstallers left out.</summary>
-    public static IReadOnlyList<LaunchpadApp> From(IEnumerable<CatalogApp> apps) =>
+    /// <summary>The Start menu's apps that can be opened by their id, one per id, uninstallers left out; then Chippi's own apps.</summary>
+    public static IReadOnlyList<LaunchpadApp> From(IEnumerable<CatalogApp> apps, IEnumerable<LaunchpadApp>? bundled = null) =>
     [
+        .. bundled ?? [],
         .. apps.Where(a => a.Name.Length > 0 && a.AppId.Length > 0
                 && !(a.Target.Length > 0 && Path.GetFileName(a.Target).StartsWith("unins", StringComparison.OrdinalIgnoreCase))
                 && !a.Name.StartsWith("Uninstall ", StringComparison.OrdinalIgnoreCase))

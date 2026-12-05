@@ -5,14 +5,22 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Chippi.Features.CommandBar.Search;
+namespace Chippi.Core.Calculation;
 
 /// <summary>A sum or a conversion: the answer as the row's name, what was asked as its detail, and what Copy copies.</summary>
 public sealed record Answer(string Name, string Detail, string Copy);
 
+/// <summary>How the trig functions read and give angles: the Calculator window's Rad/Deg.</summary>
+public enum AngleUnit { Radians, Degrees }
+
+/// <summary>A measure the converter knows (Length, Mass…) and its units, by symbol, read-only.</summary>
+public sealed record MeasureUnits(string Name, IReadOnlyList<string> Units);
+
 /// <summary>
-/// Math and conversions (docs/phase-5.5/command-bar.md, What it finds): "12*7" → 84, "5 km in mi" → 3.107 mi,
-/// "72 f in c" → 22.222 °C. Sums take + − × ÷ (and * / x), ^, a trailing %, and brackets; a lone number isn't a sum.
+/// Math and conversions, shared by Search and the Calculator window (docs/phase-5.5/command-bar.md, What it finds): "12*7" → 84,
+/// "5 km in mi" → 3.107 mi, "72 f in c" → 22.222 °C. Search's sums (<see cref="Solve"/>) take + − × ÷ (and * / x), ^, a trailing %,
+/// and brackets; a lone number isn't a sum. The window's (<see cref="Evaluate"/>) add functions, constants, x!, roots and EE on the
+/// same parser, which Search's input gate never lets through, so a sum Search accepts gives the same answer in both.
 /// </summary>
 public static partial class Calculator
 {
@@ -91,10 +99,10 @@ public static partial class Calculator
     private static partial Regex SumOnly();
 
     /// <summary>Longer text is never a sum or conversion worth answering: no result, and no deep parse.</summary>
-    internal const int MaxLength = 200;
+    public const int MaxLength = 200;
 
     /// <summary>How many brackets and minus signs may nest; deeper input shows no result instead of overflowing the stack.</summary>
-    internal const int MaxDepth = 64;
+    public const int MaxDepth = 64;
 
     /// <summary>The answer to <paramref name="text"/>, or null when it's neither a sum nor a conversion.</summary>
     public static Answer? Solve(string text)
@@ -108,11 +116,39 @@ public static partial class Calculator
             return null;
         try
         {
-            var sum = new Sum(text.Replace(",", ""));
+            var sum = new Sum(text.Replace(",", ""), extended: false, AngleUnit.Radians);
             double value = sum.Parse();
             return double.IsFinite(value) ? new Answer(Format(value), sum.Shown, Plain(value)) : null;
         }
         catch (FormatException) { return null; }
+    }
+
+    /// <summary>
+    /// The window's sums: Search's grammar plus sin cos tan (asin acos atan, sinh cosh tanh and their inverses, in
+    /// <paramref name="angles"/>), ln, log (base 10), log2, sqrt, cbrt, exp, pi, e, a postfix ! (whole numbers to 170), "a root b" (the
+    /// b-th root of a) and EE ("1.5e3"). Null when it doesn't parse; NaN or infinity when it parses but has no answer.
+    /// </summary>
+    public static double? Evaluate(string text, AngleUnit angles = AngleUnit.Radians)
+    {
+        text = text.Trim();
+        if (text.Length == 0 || text.Length > MaxLength)
+            return null;
+        try { return new Sum(text, extended: true, angles).Parse(); }
+        catch (FormatException) { return null; }
+    }
+
+    /// <summary>The converter's measures and their units, in the order Search knows them.</summary>
+    public static IReadOnlyList<MeasureUnits> Measures { get; } = Units.Values.Distinct()
+        .GroupBy(u => u.Measure).Select(g => new MeasureUnits(g.Key.ToString(), g.Select(u => u.Symbol).ToArray())).ToArray();
+
+    /// <summary><paramref name="value"/> in <paramref name="from"/> as <paramref name="to"/> (symbols from <see cref="Measures"/>); null across measures.</summary>
+    public static double? Convert(double value, string from, string to)
+    {
+        var a = Units.Values.FirstOrDefault(u => u.Symbol == from);
+        var b = Units.Values.FirstOrDefault(u => u.Symbol == to);
+        if (a is null || b is null || a.Measure != b.Measure)
+            return null;
+        return a.Measure == Measure.Temperature ? Temperature(value, a.Symbol, b.Symbol) : value * a.Factor / b.Factor;
     }
 
     private static Answer? Convert(Match m)
@@ -148,7 +184,7 @@ public static partial class Calculator
     /// A recursive-descent sum: brackets and a trailing %, then ^ (right to left, so -2^2 is −4 and 2^-2 a quarter), a
     /// unary minus, × and ÷, then + and −.
     /// </summary>
-    private sealed class Sum(string text)
+    private sealed class Sum(string text, bool extended, AngleUnit angles)
     {
         private int _at;
         private int _depth;
@@ -212,6 +248,14 @@ public static partial class Calculator
         private double Power()
         {
             double value = Percent();
+            if (extended && Word("root"))
+            {
+                _shown.Append(" root ");
+                Enter();
+                double root = Root(value, Unary());
+                _depth--;
+                return root;
+            }
             if (Next() == '^')
             {
                 _at++;
@@ -227,6 +271,12 @@ public static partial class Calculator
         private double Percent()
         {
             double value = Atom();
+            while (extended && Next() == '!')
+            {
+                _at++;
+                _shown.Append('!');
+                value = Factorial(value);
+            }
             if (Next() == '%')
             {
                 _at++;
@@ -252,14 +302,119 @@ public static partial class Calculator
                 return inner;
             }
             Skip();
+            if (extended && _at < text.Length && char.IsAsciiLetter(text[_at]))
+                return Named();
             int start = _at;
             while (_at < text.Length && (char.IsAsciiDigit(text[_at]) || text[_at] == '.'))
                 _at++;
+            // EE: "1.5e3", "2e-4" (only in the window's sums; an e not followed by digits is the constant, after an operator).
+            if (extended && _at < text.Length && text[_at] is 'e' or 'E')
+            {
+                int exponent = _at + 1;
+                if (exponent < text.Length && text[exponent] is '+' or '-')
+                    exponent++;
+                if (exponent < text.Length && char.IsAsciiDigit(text[exponent]))
+                {
+                    _at = exponent;
+                    while (_at < text.Length && char.IsAsciiDigit(text[_at]))
+                        _at++;
+                }
+            }
             string number = text[start.._at];
-            if (!double.TryParse(number, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double value))
+            if (!double.TryParse(number, extended ? NumberStyles.Float : NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double value))
                 throw new FormatException();
             _shown.Append(Format(value));
             return value;
+        }
+
+        // A constant or a function and its bracketed argument.
+        private double Named()
+        {
+            int start = _at;
+            while (_at < text.Length && char.IsAsciiLetterOrDigit(text[_at]))
+                _at++;
+            string name = text[start.._at].ToLowerInvariant();
+            if (name == "pi")
+            {
+                _shown.Append('π');
+                return Math.PI;
+            }
+            if (name == "e")
+            {
+                _shown.Append('e');
+                return Math.E;
+            }
+            if (Next() != '(')
+                throw new FormatException();
+            _at++;
+            _shown.Append(name).Append('(');
+            Enter();
+            double x = Add();
+            _depth--;
+            if (Next() != ')')
+                throw new FormatException();
+            _at++;
+            _shown.Append(')');
+            double toRadians = angles == AngleUnit.Degrees ? Math.PI / 180 : 1;
+            return name switch
+            {
+                "sin" => Clean(Math.Sin(x * toRadians)),
+                "cos" => Clean(Math.Cos(x * toRadians)),
+                "tan" => Tangent(x * toRadians),
+                "asin" => Math.Asin(x) / toRadians,
+                "acos" => Math.Acos(x) / toRadians,
+                "atan" => Math.Atan(x) / toRadians,
+                "sinh" => Math.Sinh(x),
+                "cosh" => Math.Cosh(x),
+                "tanh" => Math.Tanh(x),
+                "asinh" => Math.Asinh(x),
+                "acosh" => Math.Acosh(x),
+                "atanh" => Math.Atanh(x),
+                "ln" => Math.Log(x),
+                "log" => Math.Log10(x),
+                "log2" => Math.Log2(x),
+                "sqrt" => Math.Sqrt(x),
+                "cbrt" => Math.Cbrt(x),
+                "exp" => Math.Exp(x),
+                _ => throw new FormatException(),
+            };
+        }
+
+        private bool Word(string word)
+        {
+            Skip();
+            if (string.CompareOrdinal(text, _at, word, 0, word.Length) != 0)
+                return false;
+            _at += word.Length;
+            return true;
+        }
+
+        // sin(π) is 1.2e-16 in doubles; the window shows 0, as a calculator does.
+        private static double Clean(double value) => Math.Abs(value) < 1e-15 ? 0 : value;
+
+        // tan(90°) has no answer.
+        private static double Tangent(double radians) =>
+            Math.Abs(Math.Cos(radians)) < 1e-15 ? double.NaN : Clean(Math.Tan(radians));
+
+        // The b-th root of a; an odd root of a negative number stays real.
+        private static double Root(double a, double b)
+        {
+            if (b == 0)
+                return double.NaN;
+            if (a < 0 && b == Math.Round(b) && Math.Abs(b % 2) == 1)
+                return -Math.Pow(-a, 1 / b);
+            return Math.Pow(a, 1 / b);
+        }
+
+        // Whole numbers 0 to 170 (171! is past a double); anything else has no answer.
+        private static double Factorial(double n)
+        {
+            if (n < 0 || n != Math.Round(n) || n > 170)
+                return double.NaN;
+            double product = 1;
+            for (int i = 2; i <= (int)n; i++)
+                product *= i;
+            return product;
         }
 
         private void Enter()

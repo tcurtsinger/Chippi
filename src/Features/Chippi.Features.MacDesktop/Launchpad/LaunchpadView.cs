@@ -96,6 +96,13 @@ internal sealed class LaunchpadView : UserControl
     internal IReadOnlyList<BarMenuItem> MenuOf(LaunchpadApp app)
     {
         var items = new List<BarMenuItem> { new("Open") { Run = () => _model.Open(app) } };
+        if (app.Command is not null)
+        {
+            // A Chippi app: it opens, and that's all; it's part of Chippi.
+            items.Add(BarMenuItem.Separator);
+            items.Add(new BarMenuItem("Edit") { Run = () => _model.Arrange(true) });
+            return items;
+        }
         if (!app.IsStore)
             items.Add(new BarMenuItem("Run as admin") { Run = () => _model.RunAsAdmin(app) });
         items.Add(new BarMenuItem("Keep in Dock") { Run = () => _model.KeepInDock(app) });

@@ -89,6 +89,27 @@ public sealed class LaunchpadTests
     }
 
     [Fact]
+    public void Chippis_own_apps_show_while_their_feature_runs_and_draw_their_icon() => IconStyleTests.OnSta(() =>
+    {
+        Assert.Empty(BundledApps.Running(_ => false));
+        var running = BundledApps.Running(feature => feature == BundledApps.ActivityMonitorFeature);
+        var monitor = Assert.Single(running);
+        Assert.Equal("Activity Monitor", monitor.Name);
+        Assert.Equal(BundledApps.ActivityMonitorCommand, monitor.Command);
+        Assert.False(monitor.IsStore);
+        var apps = LaunchpadLayout.From([new CatalogApp("Paint", "Microsoft.Paint!App", "")], running);
+        Assert.Equal(["Activity Monitor", "Paint"], apps.Select(a => a.Name));
+        Assert.Equal(["Activity Monitor", "Paint"], LaunchpadLayout.Order(apps, null).Select(a => a.Name));
+        var icon = BundledApps.Icon(monitor, 96);
+        Assert.NotNull(icon);
+        Assert.Equal(96, icon!.PixelWidth);
+        Assert.Null(BundledApps.Icon(apps[1], 96));
+        var calculator = Assert.Single(BundledApps.Running(feature => feature == BundledApps.CalculatorFeature));
+        Assert.Equal("Calculator", calculator.Name);
+        Assert.Equal(48, BundledApps.Icon(calculator, 48)!.PixelWidth);
+    });
+
+    [Fact]
     public void Run_as_admin_keeps_each_entry_s_own_arguments_when_two_share_a_program()
     {
         const string proxy = @"C:\Program Files\Google\Chrome\Application\chrome_proxy.exe";

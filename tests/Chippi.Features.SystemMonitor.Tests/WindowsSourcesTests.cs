@@ -148,6 +148,16 @@ public sealed class WindowsSourcesTests
         Assert.Equal(Environment.ProcessPath, self.Path, StringComparer.OrdinalIgnoreCase);
         Assert.False(string.IsNullOrWhiteSpace(self.Name));
 
+        // The layout's other fields (Activity Monitor's): parent, start, threads, handles, session and I/O, checked against .NET's own.
+        using var me = System.Diagnostics.Process.GetCurrentProcess();
+        Assert.Equal(me.StartTime.ToUniversalTime().ToFileTimeUtc() / 10_000, self.StartTime / 10_000);
+        Assert.InRange(self.Threads, 1, 10_000);
+        Assert.InRange(self.Handles, 10, 1_000_000);
+        Assert.Equal(me.SessionId, self.SessionId);
+        Assert.True(self.ParentId > 0);
+        Assert.True(self.ReadBytes > 0); // it read its own assemblies
+        Assert.InRange(self.CpuTime, TimeSpan.FromTicks(1), me.TotalProcessorTime + TimeSpan.FromSeconds(1));
+
         Assert.True(processes.Count > 10);
         Assert.DoesNotContain(processes, p => p.Id is 0 or 4 || p.App is "registry" or "memory compression");
         Assert.All(processes, p => Assert.InRange(p.CpuPercent ?? 0, 0, 100));

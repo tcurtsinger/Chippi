@@ -470,7 +470,7 @@ public sealed class MacDesktopModule : IFeatureModule
         _corners?.Apply(Settings);
     }
 
-    private void OnCatalog() => _dispatcher?.BeginInvoke(() => _launchpad?.SetApps(LaunchpadLayout.From(AppNames.Catalog.Apps)));
+    private void OnCatalog() => _dispatcher?.BeginInvoke(() => _launchpad?.SetApps(LaunchpadApps()));
 
     private string? SaveLaunchpadOrder(IReadOnlyList<string>? keys)
     {
@@ -504,8 +504,8 @@ public sealed class MacDesktopModule : IFeatureModule
         if (_launchpad is not { } model)
             return;
         PrepareLaunchpad();
-        if (model.Apps.Count == 0 && AppNames.Catalog.Apps.Count > 0)
-            model.SetApps(LaunchpadLayout.From(AppNames.Catalog.Apps));
+        if ((model.Apps.Count == 0 && AppNames.Catalog.Apps.Count > 0) || !SameBundled(model.Apps))
+            model.SetApps(LaunchpadApps());
         else if (AppNames.Catalog.Apps.Count == 0)
             AppNames.ReadCatalog();
         int pixels = (int)Math.Round(LaunchpadView.IconSize * (Native.Area(Chippi.UI.Displays.DisplayCatalog.Main)?.Scale ?? 1));
@@ -523,9 +523,22 @@ public sealed class MacDesktopModule : IFeatureModule
         return _launchpadWindow;
     }
 
-    /// <summary>An app's icon through its Start menu entry (<see cref="LaunchpadLayout.IconPath"/>); <paramref name="load"/> stands in for Windows' reader in tests.</summary>
+    /// <summary>
+    /// An app's icon through its Start menu entry (<see cref="LaunchpadLayout.IconPath"/>), or a Chippi app's drawn one; <paramref name="load"/>
+    /// stands in for Windows' reader in tests.
+    /// </summary>
     internal static async Task<System.Windows.Media.ImageSource?> LaunchpadIcon(LaunchpadApp app, int pixels, Func<string, int, Task<System.Windows.Media.Imaging.BitmapSource?>>? load = null) =>
-        await (load ?? Chippi.UI.Controls.AppIcon.LoadFittedAsync)(LaunchpadLayout.IconPath(app), Math.Clamp(pixels, 16, 256));
+        app.Command is not null
+            ? BundledApps.Icon(app, Math.Clamp(pixels, 16, 256))
+            : await (load ?? Chippi.UI.Controls.AppIcon.LoadFittedAsync)(LaunchpadLayout.IconPath(app), Math.Clamp(pixels, 16, 256));
+
+    /// <summary>Launchpad's apps: Chippi's own whose feature runs, then the Start menu's.</summary>
+    private IReadOnlyList<LaunchpadApp> LaunchpadApps() =>
+        LaunchpadLayout.From(AppNames.Catalog.Apps, _shell is { } shell ? BundledApps.Running(shell.Context.IsFeatureRunning) : []);
+
+    // Launchpad shows the Chippi apps whose feature runs now: one that started or stopped since its list was read changes it.
+    private bool SameBundled(IReadOnlyList<LaunchpadApp> apps) =>
+        _shell is not { } shell || apps.Where(a => a.Command is not null).Select(a => a.Key).SequenceEqual(BundledApps.Running(shell.Context.IsFeatureRunning).Select(a => a.Key));
 
     /// <summary>Settings › macOS shell › Launchpad › Layout › Reset: A to Z again.</summary>
     public string? ResetLaunchpad() => SaveLaunchpadOrder(null);

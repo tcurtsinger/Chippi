@@ -23,6 +23,8 @@
     <ProjectReference Include="..\..\src\Features\Chippi.Features.MacDesktop\Chippi.Features.MacDesktop.csproj" />
     <!-- The Assistant's notch page renders with the island's own styles (Chippi.App's IslandStyles.xaml) in its shots. -->
     <ProjectReference Include="..\..\src\Chippi.App\Chippi.App.csproj" />
+    <!-- Calculator's own Win32 menu, read and drawn as the bar does (CalculatorMenuTests). -->
+    <ProjectReference Include="..\..\src\Features\Chippi.Features.Calculator\Chippi.Features.Calculator.csproj" />
   </ItemGroup>
 
 </Project>
