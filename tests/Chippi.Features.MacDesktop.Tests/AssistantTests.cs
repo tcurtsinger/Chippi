@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) Chippi contributors
+
+using Chippi.Core.Modules;
+using Chippi.Features.AgentUsage;
+using Chippi.Features.AgentUsage.Readers;
+using Chippi.Features.MacDesktop.Assistant;
+
+namespace Chippi.Features.MacDesktop.Tests;
+
+/// <summary>The assistant over a fake Claude, fake speech and fake commands: nothing calls claude, opens the microphone or plays sound.</summary>
+public sealed class AssistantTests
+{
+    internal sealed class FakeClaude : IClaudeAsk
+    {
+        public Queue<AskResult> Answers { get; } = new();
+        public List<string> Prompts { get; } = [];
+        public TaskCompletionSource? Gate { get; set; }
+
+        public async Task<AskResult> AskAsync(string prompt, CancellationToken token)
+        {
+            Prompts.Add(prompt);
+            if (Gate is { } gate)
+                await gate.Task.WaitAsync(token);
+            token.ThrowIfCancellationRequested();
+            return Answers.Count > 0 ? Answers.Dequeue() : new(AskState.Ok, """{"say":"Fine.","action":""}""");
+        }
+    }
+
+    internal sealed class FakeSpeechIn : ISpeechIn
+    {
+        public SpeechStart Start { get; set; } = SpeechStart.Ok;
+        public Action<string>? Heard { get; private set; }
+        public string Final { get; set; } = "";
+        public int Cancels { get; private set; }
+        public bool Listening { get; private set; }
+
+        public Task<SpeechStart> StartAsync(string? language, Action<string> heard)
+        {
+            Heard = heard;
+            Listening = Start == SpeechStart.Ok;
+            return Task.FromResult(Start);
+        }
+
+        public Task<string> StopAsync()
+        {
+            Listening = false;
+            return Task.FromResult(Final);
+        }
+
+        public void Cancel()
+        {
+            Listening = false;
+            Cancels++;
+        }
+    }
+
+    internal sealed class FakeSpeechOut : ISpeechOut
+    {
+        public List<string> Said { get; } = [];
+        public int Stops { get; private set; }
+        public IReadOnlyList<string> Voices => ["Aria", "Guy"];
+
+        public Task SpeakAsync(string text, string? voice, CancellationToken token)
+        {
+            Said.Add(text);
+            return Task.CompletedTask;
+        }
+
+        public void Stop() => Stops++;
+    }
+
+    private static readonly DateTimeOffset Now = new(2026, 12, 4, 15, 10, 0, TimeSpan.FromHours(-6));
+
+    internal static AssistantReadout Readout() => new(Now, TimeZoneInfo.Utc, ["C: 212 GB free of 953 GB"], ["Speakers", "Headphones"], "Speakers", null);
+
+    private sealed class Fixture
+    {
+        public FakeClaude Claude { get; } = new();
+        public FakeSpeechIn In { get; } = new();
+        public FakeSpeechOut Out { get; } = new();
+        public List<string> Ran { get; } = [];
+        public AssistantOptions Options { get; set; } = new();
+        public bool FailRun { get; set; }
+        public AssistantModel Model { get; }
+
+        public Fixture()
+        {
+            Model = new(new AssistantSources
+            {
+                Claude = Claude,
+                Commands = () =>
+                [
+                    Command("keep-awake/toggle", "Keep awake"),
+                    Command("capture/region", "Capture region"),
+                    Command("clipboard/paste-1", "Paste item") with { Kind = ChippiCommandKind.Paste },
+                ],
+                Search = text => text.Contains("headphones", StringComparison.OrdinalIgnoreCase) ? [Command("sound/output/headphones", "Switch output to Headphones") with { Kind = ChippiCommandKind.Value }] : [],
+                Readout = Readout,
+                SpeechIn = In,
+                SpeechOut = Out,
+                Options = () => Options,
+            });
+        }
+
+        public ChippiCommand Command(string key, string name) => new(key, name, "Zap", () =>
+        {
+            if (FailRun)
+                throw new InvalidOperationException("no");
+            Ran.Add(key);
+            return Task.CompletedTask;
+        });
+    }
+
+    [Fact]
+    public void Only_safe_commands_are_offered()
+    {
+        static ChippiCommand C(string key, string name) => new(key, name, "Zap", () => Task.CompletedTask);
+        var allowed = AssistantRules.Allowed(
+        [
+            C("a", "Keep awake"),
+            C("b", "Paste item") with { Kind = ChippiCommandKind.Paste },
+            C("c", "Insert date") with { Kind = ChippiCommandKind.Insert },
+            C("d", "Free port 3000") with { NeedsAdmin = true },
+            C("e", "Copy of a note") with { Preview = "text" },
+            C("f", "Empty Recycle Bin"),
+            C("g", "Clean temporary files"),
+            C("h", "End node.exe"),
+            C("i", "Uninstall app"),
+            C("j", "Shut down"),
+            C("k", "Send to phone"),
+            C("a", "Keep awake again"),
+            C("l", "Open Finder") with { Kind = ChippiCommandKind.Page },
+            C("m", "Switch output to Headphones") with { Kind = ChippiCommandKind.Value },
+            C("n", "Install updates"),
+            C("o", "Menu row") with { MenuOnly = true },
+        ]);
+        Assert.Equal(["a", "l", "m"], allowed.Select(a => a.Key));
+    }
+
+    [Fact]
+    public void The_prompt_carries_the_readout_with_its_zone_the_actions_and_only_the_last_five_turns()
+    {
+        var turns = Enumerable.Range(1, 7).Select(i => new AssistantTurn($"q{i}", $"a{i}")).ToList();
+        string prompt = AssistantRules.Prompt("  what time is it in Tokyo ", turns, Readout(), [new("keep-awake/toggle", "Keep awake", "Zap", () => Task.CompletedTask)]);
+        Assert.Contains("Friday 4 December 2026 21:10 (UTC, UTC+00:00)", prompt);
+        Assert.Contains("C: 212 GB free of 953 GB", prompt);
+        Assert.Contains("Speakers (current), Headphones", prompt);
+        Assert.Contains("Playing: nothing", prompt);
+        Assert.Contains("- keep-awake/toggle = Keep awake", prompt);
+        Assert.DoesNotContain("q2", prompt);
+        Assert.Contains("Owner: q3", prompt);
+        Assert.Contains("You: a7", prompt);
+        Assert.EndsWith("Question: what time is it in Tokyo", prompt);
+    }
+
+    [Fact]
+    public void Answers_are_read_from_json_fenced_or_plain_and_an_invented_key_is_dropped()
+    {
+        IReadOnlyList<ChippiCommand> allowed = [new("keep-awake/toggle", "Keep awake", "Zap", () => Task.CompletedTask)];
+        Assert.Equal(new AssistantReply("On it.", "keep-awake/toggle", "Keep awake: on"), AssistantRules.Read("""{"say":"On it.","action":"keep-awake/toggle","done":"Keep awake: on"}""", allowed));
+        Assert.Equal(new AssistantReply("Sure", "keep-awake/toggle", null), AssistantRules.Read("Here:\n```json\n{\"say\":\"Sure\",\"action\":\"keep-awake/toggle\"}\n```", allowed));
+        Assert.Equal(new AssistantReply("Deleting.", null, null), AssistantRules.Read("""{"say":"Deleting.","action":"files/delete-all","done":"Gone"}""", allowed));
+        Assert.Equal(new AssistantReply("Just words", null, null), AssistantRules.Read("Just words", allowed));
+        Assert.Equal(new AssistantReply("{broken", null, null), AssistantRules.Read("{broken", allowed));
+        Assert.Equal("Switch output to Headphones?", AssistantRules.Question(new("k", "Switch output to Headphones", "Zap", () => Task.CompletedTask)));
+        Assert.Equal("Switch", AssistantRules.Verb(new("k", "Switch output to Headphones", "Zap", () => Task.CompletedTask)));
+        Assert.Equal("Start", AssistantRules.Verb(new("k", "Capture region", "Zap", () => Task.CompletedTask) { Verb = "Start" }));
+        Assert.Equal("C: 212 GB free of 953 GB", AssistantRules.Drive(@"C:\", 227_633_266_688, 1_023_275_892_736));
+    }
+
+    [Fact]
+    public async Task A_typed_question_is_answered_silently()
+    {
+        var f = new Fixture();
+        f.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"212 GB free on C:.","action":""}"""));
+        f.Model.StartTyping();
+        Assert.Equal(AssistantState.Typing, f.Model.State);
+        await f.Model.AskAsync("how much space is on C");
+        Assert.Equal(AssistantState.Answer, f.Model.State);
+        Assert.Equal("212 GB free on C:.", f.Model.Answer);
+        Assert.Empty(f.Out.Said);
+        Assert.Single(f.Model.Turns);
+        Assert.DoesNotContain("clipboard/paste-1", f.Claude.Prompts[0]);
+    }
+
+    [Fact]
+    public async Task A_spoken_question_shows_words_as_heard_asks_on_release_and_speaks_the_answer()
+    {
+        var f = new Fixture();
+        await f.Model.StartListeningAsync();
+        Assert.Equal(AssistantState.Listening, f.Model.State);
+        Assert.True(f.Model.WillSpeak);
+        f.In.Heard!("switch my sound");
+        Assert.Equal("switch my sound", f.Model.Question);
+        f.In.Final = "switch my sound to the headphones";
+        f.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"","action":"sound/output/headphones","done":"Output: Headphones"}"""));
+        await f.Model.ReleaseAsync();
+
+        Assert.Equal(AssistantState.Action, f.Model.State);
+        Assert.Equal("sound/output/headphones", f.Model.Proposed!.Key);
+        Assert.Contains("sound/output/headphones = Switch output to Headphones", f.Claude.Prompts[0]); // the value row from search
+        Assert.Empty(f.Ran); // nothing runs before the press
+
+        await f.Model.ConfirmAsync();
+        Assert.Equal(["sound/output/headphones"], f.Ran);
+        Assert.Equal(AssistantState.Done, f.Model.State);
+        Assert.Equal("Output: Headphones", f.Model.Done);
+        Assert.Equal(["Output: Headphones"], f.Out.Said);
+    }
+
+    [Fact]
+    public async Task Speak_answers_never_keeps_a_spoken_question_silent()
+    {
+        var f = new Fixture { Options = new(SpeakAnswers: false) };
+        await f.Model.StartListeningAsync();
+        Assert.False(f.Model.WillSpeak);
+        f.In.Final = "hello";
+        await f.Model.ReleaseAsync();
+        Assert.Equal(AssistantState.Answer, f.Model.State);
+        Assert.Empty(f.Out.Said);
+    }
+
+    [Fact]
+    public async Task Cancel_runs_nothing_and_a_failed_run_says_so()
+    {
+        var f = new Fixture();
+        f.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"Keeping it awake.","action":"keep-awake/toggle"}"""));
+        await f.Model.AskAsync("keep the pc awake");
+        f.Model.Cancel();
+        Assert.Equal(AssistantState.Answer, f.Model.State);
+        Assert.Empty(f.Ran);
+
+        f.FailRun = true;
+        f.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"","action":"capture/region"}"""));
+        await f.Model.AskAsync("take a capture");
+        await f.Model.ConfirmAsync();
+        Assert.Equal(AssistantState.Failed, f.Model.State);
+        Assert.Equal("Capture failed", f.Model.Answer);
+    }
+
+    [Fact]
+    public async Task With_actions_off_nothing_is_offered()
+    {
+        var f = new Fixture { Options = new(Actions: false) };
+        f.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"Sure.","action":"keep-awake/toggle"}"""));
+        await f.Model.AskAsync("keep the pc awake");
+        Assert.Equal(AssistantState.Answer, f.Model.State);
+        Assert.Null(f.Model.Proposed);
+        Assert.DoesNotContain("keep-awake/toggle", f.Claude.Prompts[0]);
+    }
+
+    [Theory]
+    [InlineData(AskState.SignedOut, AssistantState.SignedOut)]
+    [InlineData(AskState.NotFound, AssistantState.Missing)]
+    [InlineData(AskState.Failed, AssistantState.Failed)]
+    public async Task Claude_missing_signed_out_or_failing_shows_its_state(AskState ask, AssistantState shown)
+    {
+        var f = new Fixture();
+        f.Claude.Answers.Enqueue(new(ask, Error: "x"));
+        await f.Model.AskAsync("hi");
+        Assert.Equal(shown, f.Model.State);
+        Assert.Empty(f.Model.Turns);
+    }
+
+    [Fact]
+    public async Task Speech_off_says_so_and_typing_still_works()
+    {
+        var f = new Fixture();
+        f.In.Start = SpeechStart.Off;
+        await f.Model.StartListeningAsync();
+        Assert.Equal(AssistantState.SpeechOff, f.Model.State);
+        await f.Model.AskAsync("typed instead");
+        Assert.Equal(AssistantState.Answer, f.Model.State);
+    }
+
+    [Fact]
+    public async Task Nothing_heard_opens_typing()
+    {
+        var f = new Fixture();
+        await f.Model.StartListeningAsync();
+        await f.Model.ReleaseAsync();
+        Assert.Equal(AssistantState.Typing, f.Model.State);
+        Assert.Empty(f.Claude.Prompts);
+    }
+
+    [Fact]
+    public async Task Closing_cancels_the_answer_stops_speech_and_forgets_the_conversation()
+    {
+        var f = new Fixture();
+        await f.Model.AskAsync("first");
+        Assert.Single(f.Model.Turns);
+
+        f.Claude.Gate = new();
+        var pending = f.Model.AskAsync("second");
+        Assert.Equal(AssistantState.Thinking, f.Model.State);
+        f.Model.Close();
+        f.Claude.Gate.SetResult();
+        await pending;
+        Assert.Equal(AssistantState.Closed, f.Model.State);
+        Assert.Empty(f.Model.Turns);
+        Assert.True(f.Out.Stops > 0);
+        Assert.True(f.In.Cancels > 0);
+
+        // A new conversation starts empty.
+        f.Claude.Gate = null;
+        await f.Model.AskAsync("third");
+        Assert.DoesNotContain("first", f.Claude.Prompts[^1]);
+    }
+
+    [Fact]
+    public async Task Only_the_newest_question_lands()
+    {
+        var f = new Fixture();
+        f.Claude.Gate = new();
+        var old = f.Model.AskAsync("old");
+        f.Claude.Gate = null;
+        f.Claude.Answers.Enqueue(new(AskState.Ok, """{"say":"new answer"}"""));
+        await f.Model.AskAsync("new");
+        await old; // cancelled by the new question
+        Assert.Equal("new answer", f.Model.Answer);
+        Assert.Equal("new", f.Model.Question);
+    }
+
+    [Fact]
+    public async Task The_real_runner_checks_the_sign_in_on_the_same_run_before_asking()
+    {
+        var programs = new Programs();
+        var ask = new ClaudeAsk(programs, Path.Combine(Path.GetTempPath(), "chippi-assistant-" + Guid.NewGuid().ToString("N")));
+        programs.Lines =
+        [
+            """{"type":"control_response","response":{"subtype":"success","request_id":"chippi-initialize","response":{"account":{"tokenSource":"none"}}}}""",
+            """{"type":"control_response","response":{"subtype":"success","request_id":"chippi-usage","response":{"rate_limits_available":false}}}""",
+        ];
+        var result = await ask.AskAsync("hi", CancellationToken.None);
+        Assert.Equal(AskState.SignedOut, result.State);
+        Assert.DoesNotContain(programs.Sent, s => s.Contains("\"type\":\"user\"", StringComparison.Ordinal)); // no model call signed out
+
+        programs.Missing = true;
+        Assert.Equal(AskState.NotFound, (await ask.AskAsync("hi", CancellationToken.None)).State);
+
+        Assert.Equal(new AskResult(AskState.Ok, "done"), ClaudeAsk.Result("""{"type":"result","is_error":false,"result":"done"}"""));
+        Assert.Equal(AskState.Failed, ClaudeAsk.Result("""{"type":"result","is_error":true,"result":"limit"}""")!.State);
+        Assert.Null(ClaudeAsk.Result("""{"type":"assistant"}"""));
+        using var line = System.Text.Json.JsonDocument.Parse(ClaudeAsk.UserLine("a \"b\""));
+        Assert.Equal("user", line.RootElement.GetProperty("type").GetString());
+        Assert.Equal("a \"b\"", line.RootElement.GetProperty("message").GetProperty("content").GetString());
+    }
+
+    private sealed class Programs : IAgentPrograms
+    {
+        public List<string> Lines { get; set; } = [];
+        public List<string> Sent { get; } = [];
+        public bool Missing { get; set; }
+
+        public bool IsInstalled(AgentKind kind) => !Missing;
+
+        public IAgentConversation? Start(AgentKind kind, IReadOnlyList<string> arguments, string workingDirectory) => Missing ? null : new Conversation(this);
+
+        public bool IsOwn(int pid) => false;
+
+        private sealed class Conversation(Programs programs) : IAgentConversation
+        {
+            private int _next;
+
+            public Task SendAsync(string line, CancellationToken token)
+            {
+                programs.Sent.Add(line);
+                return Task.CompletedTask;
+            }
+
+            public Task<string?> ReadLineAsync(CancellationToken token) =>
+                Task.FromResult(_next < programs.Lines.Count ? programs.Lines[_next++] : null);
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+}
